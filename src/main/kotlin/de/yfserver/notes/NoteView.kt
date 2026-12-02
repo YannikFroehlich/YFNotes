@@ -78,6 +78,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onChange: () -> Unit = {}  // undo/redo state or tool changed
     var onEdit: () -> Unit = {}    // the notebook changed (autosave)
     var onNote: (String) -> Unit = {}
+    var onPenButtonTap: () -> Unit = {} // short click on S Pen side button while hovering (without erasing)
     /** Where a page's PDF background lives (set by the activity: the notebook's pdf/ folder). */
     var pdfFile: (String) -> File = { File(it) }
     /** Where a picture lives (the notebook's img/ folder). */
@@ -780,6 +781,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private val scroller = OverScroller(context)
 
     private var hoverButtonTime = 0L
+    private var hoverButtonDown = false
+    private var hoverButtonDownTime = 0L
+    private var touchedSinceButtonDown = false
 
     private fun isStylusEraseButton(e: MotionEvent): Boolean {
         val mask = MotionEvent.BUTTON_STYLUS_PRIMARY or
@@ -792,7 +796,24 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     override fun onHoverEvent(e: MotionEvent): Boolean {
         if (isPen(e, 0)) {
             stylusSeen = true
-            hoverButtonTime = if (isStylusEraseButton(e) || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) e.eventTime else 0L
+            val pressed = isStylusEraseButton(e) || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+            if (pressed) {
+                if (!hoverButtonDown) {
+                    hoverButtonDown = true
+                    hoverButtonDownTime = e.eventTime
+                    touchedSinceButtonDown = false
+                }
+                hoverButtonTime = e.eventTime
+            } else {
+                if (hoverButtonDown && !touchedSinceButtonDown && (e.eventTime - hoverButtonDownTime) < 500L) {
+                    onPenButtonTap()
+                }
+                hoverButtonDown = false
+                hoverButtonTime = 0L
+            }
+            if (e.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+                hoverButtonDown = false
+            }
         }
         return super.onHoverEvent(e)
     }
@@ -825,6 +846,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 val hoverErase = pen && hoverButtonTime > 0L && (e.eventTime - hoverButtonTime) <= 250L
                 val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn || (pen && (isStylusEraseButton(e) || hoverErase))
                 hoverButtonTime = 0L
+                hoverButtonDown = false
+                touchedSinceButtonDown = true
                 mode = when {
                     !writes -> Mode.PAN.also { velocity = VelocityTracker.obtain().apply { addMovement(e) } }
                     selectionHit(e.x, e.y) != null -> {

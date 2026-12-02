@@ -253,6 +253,35 @@ class MainActivity : Activity() {
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
         view.onChange = { refreshTools() }
         view.onNote = { note(it) }
+        var lastPenTool = Tool.PEN
+        var lastPenColor = Ink.COLORS[0]
+        view.onPenButtonTap = {
+            val isHighlighter = !view.eraser && !view.lasso && !view.textTool && view.tool == Tool.HIGHLIGHTER
+            if (isHighlighter) {
+                view.tool = lastPenTool
+                view.color = lastPenColor
+                note(when (lastPenTool) {
+                    Tool.PEN -> "Füller"
+                    Tool.BALLPOINT -> "Kugelschreiber"
+                    Tool.PENCIL -> "Bleistift"
+                    Tool.HIGHLIGHTER -> "Textmarker"
+                })
+            } else {
+                if (!view.eraser && !view.lasso && !view.textTool) {
+                    lastPenTool = view.tool
+                    lastPenColor = view.color
+                }
+                view.eraser = false
+                view.lasso = false
+                view.textTool = false
+                view.clearSelection()
+                view.tool = Tool.HIGHLIGHTER
+                if (!Ink.isLight(view.color)) view.color = Ink.COLORS[4]
+                note("Textmarker")
+            }
+            view.invalidate()
+            refreshTools()
+        }
         // Lasso actions: a small card at the bottom while something is selected
         val moveBtn = if (!nb.canvas) iconButton(R.drawable.ic_pages, "Auf andere Seite verschieben") { moveSelectionDialog(nb) } else null
         val selBar = LinearLayout(this).apply {
