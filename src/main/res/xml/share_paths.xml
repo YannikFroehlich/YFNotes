@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exported PDFs are written to cacheDir/export and shared from there. -->
+<paths>
+    <cache-path name="export" path="export/" />
+</paths>

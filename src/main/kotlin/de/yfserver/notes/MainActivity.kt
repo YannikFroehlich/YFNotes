@@ -2,6 +2,8 @@ package de.yfserver.notes
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import androidx.core.content.FileProvider
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +29,9 @@ import java.text.DateFormat
 import java.util.Date
 
 private const val AUTOSAVE_DELAY_MS = 800L
+private const val PICK_PDF = 1
+private const val BACKUP_TO = 2
+private const val RESTORE_FROM = 3
 private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert", Paper.GRID to "Kariert", Paper.DOTS to "Gepunktet")
 
 /**
@@ -96,6 +101,16 @@ class MainActivity : Activity() {
                 text = "YFNotes"; textSize = 24f; setTextColor(TEXT); setPadding(px(12), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(pill("Neues Notizbuch", R.drawable.ic_plus) { newNotebook() })
+            addView(iconButton(R.drawable.ic_more, "Mehr") {}.apply {
+                setOnClickListener { v ->
+                    PopupMenu(context, v).apply {
+                        menu.add("PDF importieren").setOnMenuItemClickListener { pick(PICK_PDF, "application/pdf"); true }
+                        menu.add("Alle sichern (ZIP)").setOnMenuItemClickListener { backupAll(); true }
+                        menu.add("Wiederherstellen (ZIP)").setOnMenuItemClickListener { pick(RESTORE_FROM, "application/zip"); true }
+                        show()
+                    }
+                }
+            }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
         }
         val empty = TextView(this).apply {
             text = "Noch keine Notizbücher. Oben rechts eins anlegen."
@@ -212,7 +227,7 @@ class MainActivity : Activity() {
     private fun showEditor(nb: Notebook, keepView: Boolean = false) {
         open = nb
         val w = if (keepView) wet!! else WetInk(this)
-        val view = if (keepView) noteView!! else NoteView(this, w).also { it.notebook = nb }
+        val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.notebook = nb }
         wet = w; noteView = view
         for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
@@ -253,6 +268,7 @@ class MainActivity : Activity() {
             redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
             addView(divider())
             addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
+            addView(iconButton(R.drawable.ic_upload, "Als PDF teilen") { sharePdf(nb) })
             addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
         }
         setContentView(FrameLayout(this).apply {
@@ -355,6 +371,60 @@ class MainActivity : Activity() {
                 store.save(nb)
             }
             .setNegativeButton("Abbrechen", null).show()
+    }
+
+    // ---------------- files: PDF and backup ----------------
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    @Suppress("DEPRECATION")
+    private fun pick(code: Int, type: String) = startActivityForResult(
+        Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), code)
+
+    @Suppress("DEPRECATION")
+    private fun backupAll() {
+        val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(Date())
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "YFNotes-Sicherung-$date.zip"), BACKUP_TO)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            PICK_PDF -> {
+                toast("PDF wird importiert …")
+                // The picker's display name ("Arbeitsblatt.pdf"), not the URI's id ("document:1000000018")
+                val shown = runCatching {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull()
+                val name = shown?.substringBeforeLast('.')?.take(60)?.ifBlank { null } ?: "PDF"
+                store.importPdf(contentResolver, uri, name) { nb, error -> ui.post {
+                    if (nb == null) toast("Import fehlgeschlagen: $error") else { store.loaded(nb); showEditor(nb) }
+                } }
+            }
+            BACKUP_TO -> store.backup(contentResolver, uri) { n -> ui.post {
+                toast(if (n < 0) "Sicherung fehlgeschlagen" else "$n ${if (n == 1) "Notizbuch" else "Notizbücher"} gesichert")
+            } }
+            RESTORE_FROM -> store.restore(contentResolver, uri) { restored, skipped -> ui.post {
+                toast(if (restored < 0) "Wiederherstellen fehlgeschlagen" else
+                    "$restored wiederhergestellt" + if (skipped > 0) ", $skipped übersprungen (schon vorhanden oder defekt)" else "")
+                if (open == null) showLibrary()
+            } }
+        }
+    }
+
+    private fun sharePdf(nb: Notebook) {
+        toast("PDF wird erstellt …")
+        store.exportPdf(nb) { file -> ui.post {
+            if (file == null) { toast("PDF-Export fehlgeschlagen"); return@post }
+            val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF teilen"))
+        } }
     }
 
     // ---------------- small pieces ----------------

@@ -2,7 +2,7 @@
 
 Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S7+ mit S Pen. Gleiche Familie wie [YFPaint](https://github.com/YannikFroehlich/YFPaint): gleiches Design, Verteilung über den YFAppstore.
 
-**Stand:** 0.2: Schreiben, Lasso, Formerkennung. Was noch kommt, steht in [PLAN.md](PLAN.md).
+**Stand:** 0.3: Schreiben, Lasso, Formerkennung, PDF, Backup. Was noch kommt, steht in [PLAN.md](PLAN.md).
 
 ## Bedienung
 
@@ -13,13 +13,16 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Radierer:** löscht ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
 - **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen.
 - **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Seiten-Symbol (gilt fürs ganze Notizbuch).
+- **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
+- **Sichern:** „…“ → „Alle sichern (ZIP)“ speichert alle Notizbücher in eine Datei. „Wiederherstellen (ZIP)“ holt sie zurück; vorhandene Notizbücher werden nie überschrieben.
 - Gespeichert wird automatisch kurz nach jeder Änderung und beim Verlassen.
 
 ## Bekannte Grenzen
 
 - Der Radierer löscht ganze Striche, noch keine Teile.
 - Keine Bewegungsvorhersage beim Schreiben; ob die Latenz reicht, zeigt der Test auf dem Tablet.
-- Noch kein Backup/Export: Deinstallieren löscht alle Notizbücher.
+- Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“.
+- PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
 
 ## Installieren
 
