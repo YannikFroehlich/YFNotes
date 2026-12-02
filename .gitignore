@@ -1,0 +1,17 @@
+# Gradle / build output
+.gradle/
+.kotlin/
+build/
+
+# Machine-specific SDK path
+local.properties
+
+# Android Studio
+.idea/
+*.iml
+captures/
+
+# Release signing (password); the key itself lives in ~/.android
+keystore.properties
+*.jks
+*.p12

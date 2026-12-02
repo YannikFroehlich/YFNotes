@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Two quick pushes would race on replacing the "latest" release; only the newest build counts.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Base64 of ~/.android/yfnotes-release.jks and its password (PKCS12: same for key and store), see README.
+      # Every release must be signed with this key, otherwise Android refuses the update.
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: yfnotes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: versionCode is the commit count (build.gradle.kts).
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Require the release key for releases
+        if: github.event_name != 'pull_request' && env.KEYSTORE_BASE64 == ''
+        run: |
+          echo "::error::Secret ANDROID_KEYSTORE_BASE64 is missing (see README), refusing to publish an unsigned APK."
+          exit 1
+      - name: Restore release key
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      # Without the key (pull requests from forks) only the debug build is checked.
+      - run: bash gradlew ${{ env.KEYSTORE_BASE64 != '' && 'assembleRelease' || 'assembleDebug' }}
+      - name: Replace release "latest"
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
+          cp build/outputs/apk/release/*-release.apk YFNotes.apk
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest YFNotes.apk --target "$GITHUB_SHA" --latest \
+            --title "Neueste Version" --notes "Wird bei jedem Push auf main neu gebaut: $GITHUB_SHA"

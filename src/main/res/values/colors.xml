@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light design, same palette as YFPaint with a sky blue accent; values-night/colors.xml has the graphite one. -->
+<resources>
+    <color name="ic_launcher_background">#29B6F6</color>
+    <color name="bg">#E6E6EA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="raised">#EDEDF1</color>
+    <color name="border">#DADAE0</color>
+    <color name="text">#1C1C1F</color>
+    <color name="icon">#3A3A41</color>
+    <color name="muted">#62626A</color>
+    <color name="accent">#29B6F6</color>
+    <color name="on_accent">#1C1C1F</color>
+    <color name="danger">#C62828</color>
+</resources>
