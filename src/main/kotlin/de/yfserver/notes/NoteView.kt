@@ -40,6 +40,11 @@ private const val THUMB_W = 240                // px width of a PDF page in the 
 private const val TILE = 1024f               // endless canvas: tile side in page units
 private const val CANVAS_MIN_ZOOM = 0.25f    // canvas zooms out further than pages (about 15 tiles in view)
 private const val CANVAS_LIMIT = 200_000f    // canvas extent in each direction (50 m), keeps floats precise
+// Samsung One UI sends custom MotionEvent actions when the S Pen side button is held while touching the screen.
+private const val SAMSUNG_PEN_DOWN = 211
+private const val SAMSUNG_PEN_UP = 212
+private const val SAMSUNG_PEN_MOVE = 213
+private const val SAMSUNG_PEN_CANCEL = 214
 
 /**
  * The notebook: A4 pages below each other (or one endless canvas, see drawCanvas), scrolled and zoomed with fingers,
@@ -795,10 +800,22 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val nb = notebook ?: return false
+        val rawAction = e.actionMasked
+        val samsungPenBtn = rawAction in SAMSUNG_PEN_DOWN..SAMSUNG_PEN_CANCEL
+        val action = when (rawAction) {
+            SAMSUNG_PEN_DOWN -> MotionEvent.ACTION_DOWN
+            SAMSUNG_PEN_UP -> MotionEvent.ACTION_UP
+            SAMSUNG_PEN_MOVE -> MotionEvent.ACTION_MOVE
+            SAMSUNG_PEN_CANCEL -> MotionEvent.ACTION_CANCEL
+            else -> rawAction
+        }
         val type = e.getToolType(e.actionIndex)
-        val pen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER
+        val pen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn
         if (pen) stylusSeen = true
-        when (e.actionMasked) {
+        if (action == MotionEvent.ACTION_DOWN) {
+            android.util.Log.d("YFNotesPen", "rawAction=$rawAction tool=$type btn=${e.buttonState} hover=${hoverButtonTime > 0L}")
+        }
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 scroller.forceFinished(true)
                 requestUnbufferedDispatch(e)
@@ -806,7 +823,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 lastX = e.x; lastY = e.y
                 val writes = pen || !stylusSeen
                 val hoverErase = pen && hoverButtonTime > 0L && (e.eventTime - hoverButtonTime) <= 250L
-                val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER || (pen && (isStylusEraseButton(e) || hoverErase))
+                val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn || (pen && (isStylusEraseButton(e) || hoverErase))
                 hoverButtonTime = 0L
                 mode = when {
                     !writes -> Mode.PAN.also { velocity = VelocityTracker.obtain().apply { addMovement(e) } }
@@ -861,7 +878,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 if (hypot(e.x - downX, e.y - downY) > TAP_SLOP_PX) moved = true
                 when (mode) {
                     Mode.WRITE -> {
-                        if (isPen(e, 0) && (e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER || isStylusEraseButton(e))) {
+                        if (isPen(e, 0) && (samsungPenBtn || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER || isStylusEraseButton(e))) {
                             // S Pen button pressed right after touch-down: switch cleanly from writing to erasing.
                             removeCallbacks(holdToShape)
                             wet.end()
