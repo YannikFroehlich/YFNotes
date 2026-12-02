@@ -107,7 +107,7 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 
 **Phase 4 – später**
 - [x] Sync/Backup zu yfsrv1 (Heimnetz/VPN)
-- [ ] Textfelder (Tastatur), Bilder einfügen
+- [x] Textfelder (Tastatur), Bilder einfügen (verschieben, Größe; ohne Lasso/Drehen)
 - [ ] Handschrift durchsuchen (Texterkennung auf dem Gerät)
 
 ## 10. Risiken und offene Punkte

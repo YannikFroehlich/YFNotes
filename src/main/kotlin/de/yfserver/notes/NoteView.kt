@@ -63,6 +63,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var eraser = false
     var partialErase = false // eraser rubs out the part under it instead of whole strokes
     var lasso = false
+    var textTool = false // tap: new text; drag an item: move it, its corner: resize; tap an item: edit
+    /** Text tool tapped: on an item (edit it) or on free space (item null: new text at x, y in page units). */
+    var onItemTap: (page: Int, item: Item?, x: Float, y: Float) -> Unit = { _, _, _, _ -> }
     var onSelection: (Boolean) -> Unit = {} // a lasso selection appeared or went away (action bar)
     var color = Ink.COLORS[0]
     var size = Ink.WIDTHS[1] // pen and ballpoint width in page units
@@ -72,11 +75,20 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onNote: (String) -> Unit = {}
     /** Where a page's PDF background lives (set by the activity: the notebook's pdf/ folder). */
     var pdfFile: (String) -> File = { File(it) }
+    /** Where a picture lives (the notebook's img/ folder). */
+    var imgFile: (String) -> File = { File(it) }
+    // ponytail: pictures decode on the UI thread when a page records (≤2048 px, a few ms each); async like PDFs if it stutters.
+    private val imageCache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
 
     private var scale = 1f
     private var scrollX0 = 0f // screen x of page x = 0
     private var scrollY0 = 0f // screen y of the top of page 0
-    private val ink = Ink()
+    private val ink = Ink().also { ink ->
+        ink.images = { name -> imageCache.get(name) ?: android.graphics.BitmapFactory.decodeFile(imgFile(name).path)?.also { imageCache.put(name, it) } }
+    }
     private val nodes = HashMap<Long, Pair<RenderNode, Int>>()
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22000000 }
 
@@ -84,6 +96,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private sealed interface Op { val page: Page }
     private class Add(override val page: Page, val stroke: Stroke) : Op
     private class Replace(override val page: Page, val before: List<Stroke>, val after: List<Stroke>) : Op // erase, lasso edits
+    private class Items(override val page: Page, val before: List<Item>, val after: List<Item>) : Op // text and pictures
     private val undo = ArrayList<Op>()
     private val redo = ArrayList<Op>()
     val canUndo get() = undo.isNotEmpty()
@@ -95,11 +108,13 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private fun perform(op: Op) = when (op) {
         is Add -> op.page.strokes.add(op.stroke)
         is Replace -> op.page.strokes.run { clear(); addAll(op.after) }
+        is Items -> op.page.items.run { clear(); addAll(op.after) }
     }
 
     private fun revert(op: Op) = when (op) {
         is Add -> op.page.strokes.remove(op.stroke)
         is Replace -> op.page.strokes.run { clear(); addAll(op.before) }
+        is Items -> op.page.items.run { clear(); addAll(op.before) }
     }
 
     private fun push(op: Op) {
@@ -248,6 +263,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             if (canvas.isHardwareAccelerated) canvas.drawRenderNode(node(page, nb.paper))
             else drawPage(canvas, page, nb.paper)
             if (i == selPage) drawSelection(canvas)
+            drawItemFrames(canvas, page)
             canvas.restore()
             seenPages += page.id
         }
@@ -272,7 +288,63 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             ink.drawPaper(c, Paper.BLANK)
             background(page)?.let { Pdf.draw(c, it) }
         } else ink.drawPaper(c, paper)
-        ink.drawStrokes(c, page.strokes)
+        ink.drawContent(c, page.strokes, page.items)
+    }
+
+    // ---- text and pictures ----
+
+    /** Replaces [old] by [new] on page i (old null: add, new null: delete) as one undo step. */
+    fun putItem(i: Int, old: Item?, new: Item?) {
+        val page = notebook?.pages?.getOrNull(i) ?: return
+        val before = page.items.toList()
+        val at = if (old != null) page.items.indexOf(old) else -1
+        if (at >= 0) { if (new != null) page.items[at] = new else page.items.removeAt(at) } else if (new != null) page.items += new
+        if (page.items != before) push(Items(page, before, page.items.toList()))
+    }
+
+    /** A new picture (w x h px) in the middle of the screen, a third of a page wide at most. */
+    fun addImage(file: String, w: Int, h: Int) {
+        val i = pageAt(height / 2f)
+        pageMatrix(i).invert(toPage)
+        tmp[0] = width / 2f; tmp[1] = height / 2f; toPage.mapPoints(tmp)
+        val iw = minOf(PAGE_W / 3, w.toFloat()); val ih = iw * h / maxOf(w, 1)
+        putItem(i, null, ImageItem(tmp[0] - iw / 2, tmp[1] - ih / 2, tmp[0] + iw / 2, tmp[1] + ih / 2, file))
+    }
+
+    private fun itemAt(page: Page, x: Float, y: Float): Item? = page.items.lastOrNull { it.bounds.contains(x, y) }
+
+    private fun onItemHandle(item: Item, x: Float, y: Float): Boolean {
+        val b = item.bounds
+        return hypot(x - b.right, y - b.bottom) <= HANDLE_DP * resources.displayMetrics.density / scale
+    }
+
+    private var dragItem: Item? = null
+    private var itemsBefore: List<Item> = emptyList()
+
+    private fun dragItemTo(x: Float, y: Float) {
+        val page = notebook!!.pages[pageIndex]
+        val item = dragItem ?: return
+        tmp[0] = x; tmp[1] = y; toPage.mapPoints(tmp)
+        val dx = tmp[0] - dragStartX; val dy = tmp[1] - dragStartY
+        val b = item.bounds
+        val moved = if (mode == Mode.ITEM_SCALE) item.moved(0f, 0f, ((b.width() + dx) / maxOf(b.width(), 1f)).coerceIn(0.1f, 10f))
+            else item.moved(dx, dy, 1f)
+        val at = page.items.indexOfFirst { it === item || it === lastMoved }
+        if (at >= 0) { page.items[at] = moved; lastMoved = moved }
+        page.version++
+        invalidate()
+    }
+    private var lastMoved: Item? = null
+
+    private fun drawItemFrames(c: Canvas, page: Page) {
+        if (!textTool || page.items.isEmpty()) return
+        dash.strokeWidth = 2f / scale
+        dash.pathEffect = DashPathEffect(floatArrayOf(10f / scale, 8f / scale), 0f)
+        for (i in page.items) {
+            val b = i.bounds
+            c.drawRect(b, dash)
+            c.drawCircle(b.right, b.bottom, 9f / scale, handlePaint)
+        }
     }
 
     // PDF backgrounds: rendered on a background thread at a fixed resolution and kept in a memory cache; a page
@@ -317,7 +389,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // Square tiles of TILE page units, each a render node of the strokes touching it, clipped to the tile: every
     // pixel comes from one tile, so a stroke over a border looks whole and highlighters stay under the ink. After
     // a change a tile records again only if its own stroke list changed. Tiles out of view are dropped.
-    private class Tile(val node: RenderNode, var version: Int, var strokes: List<Stroke>)
+    private class Tile(val node: RenderNode, var version: Int, var strokes: List<Stroke>, var items: List<Item>)
     private val tiles = HashMap<Long, Tile>()
 
     private fun drawCanvas(canvas: Canvas, nb: Notebook) {
@@ -335,10 +407,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 canvas.save()
                 canvas.translate(tx * TILE, ty * TILE)
                 if (canvas.isHardwareAccelerated) canvas.drawRenderNode(tile(key, tx, ty, page, nb.paper))
-                else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), nb.paper) }
+                else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), tileItems(tx, ty, page), nb.paper) }
                 canvas.restore()
             }
         if (selPage == 0) drawSelection(canvas)
+        drawItemFrames(canvas, page)
         canvas.restore()
         if (tiles.size > 64) tiles.keys.retainAll(seen)
     }
@@ -348,22 +421,28 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         return page.strokes.filter { it.bounds[0] <= l + TILE && it.bounds[2] >= l && it.bounds[1] <= t + TILE && it.bounds[3] >= t }
     }
 
-    private fun recordTile(c: Canvas, tx: Int, ty: Int, strokes: List<Stroke>, paper: Paper) {
+    private fun tileItems(tx: Int, ty: Int, page: Page): List<Item> {
+        val r = RectF(tx * TILE, ty * TILE, tx * TILE + TILE, ty * TILE + TILE)
+        return page.items.filter { RectF.intersects(it.bounds, r) }
+    }
+
+    private fun recordTile(c: Canvas, tx: Int, ty: Int, strokes: List<Stroke>, items: List<Item>, paper: Paper) {
         val l = tx * TILE; val t = ty * TILE
         c.translate(-l, -t)
         ink.drawPattern(c, paper, l, t, l + TILE, t + TILE)
-        ink.drawStrokes(c, strokes)
+        ink.drawContent(c, strokes, items)
     }
 
     private fun tile(key: Long, tx: Int, ty: Int, page: Page, paper: Paper): RenderNode {
         val cached = tiles[key]
         if (cached != null && cached.version == page.version) return cached.node
         val strokes = tileStrokes(tx, ty, page)
-        if (cached != null && cached.strokes == strokes) { cached.version = page.version; return cached.node } // same objects
+        val items = tileItems(tx, ty, page)
+        if (cached != null && cached.strokes == strokes && cached.items == items) { cached.version = page.version; return cached.node } // same objects
         val node = cached?.node ?: RenderNode("tile").apply { setPosition(0, 0, TILE.toInt(), TILE.toInt()); clipToBounds = true }
-        recordTile(node.beginRecording(), tx, ty, strokes, paper)
+        recordTile(node.beginRecording(), tx, ty, strokes, items, paper)
         node.endRecording()
-        tiles[key] = Tile(node, page.version, strokes)
+        tiles[key] = Tile(node, page.version, strokes, items)
         return node
     }
 
@@ -508,7 +587,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // ---- input ----
     private var stylusSeen = false
     private var mode = Mode.NONE
-    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE }
+    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, ITEM_TAP, ITEM_MOVE, ITEM_SCALE }
     private var pageIndex = -1
     private var pts = FloatArray(3 * 512)
     private var n = 0
@@ -563,6 +642,16 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                         when {
                             erase -> { beforeErase = nb.pages[pageIndex].strokes.toList(); eraseAt(nb, e.x, e.y); Mode.ERASE }
                             lasso -> { selPage = pageIndex; mode = Mode.LASSO; lassoTo(e.x, e.y); Mode.LASSO }
+                            textTool -> {
+                                tmp[0] = e.x; tmp[1] = e.y; toPage.mapPoints(tmp)
+                                dragStartX = tmp[0]; dragStartY = tmp[1]
+                                val page = nb.pages[pageIndex]
+                                // A corner handle sits on the item's edge, half outside: look for handles first.
+                                val handle = page.items.lastOrNull { onItemHandle(it, tmp[0], tmp[1]) }
+                                dragItem = handle ?: itemAt(page, tmp[0], tmp[1]); lastMoved = null
+                                itemsBefore = page.items.toList()
+                                if (handle != null) Mode.ITEM_SCALE else Mode.ITEM_TAP // ITEM_TAP becomes ITEM_MOVE once it moves
+                            }
                             else -> { startStroke(e, pen); Mode.WRITE }
                         }
                     }
@@ -572,7 +661,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 maxPointers = max(maxPointers, e.pointerCount)
                 when (mode) {
                     // A finger that started writing (no pen yet) becomes a pinch; the pen keeps writing.
-                    Mode.WRITE, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
+                    Mode.WRITE, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE,
+                    Mode.ITEM_TAP, Mode.ITEM_MOVE, Mode.ITEM_SCALE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
                     Mode.PAN, Mode.NONE -> startPinch(e)
                     Mode.PINCH -> startPinch(e)
                     Mode.IGNORE -> {}
@@ -595,6 +685,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     Mode.PINCH -> if (e.pointerCount >= 2) movePinch(e)
                     Mode.LASSO -> { for (h in 0 until e.historySize) lassoTo(e.getHistoricalX(0, h), e.getHistoricalY(0, h)); lassoTo(e.x, e.y) }
                     Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> dragTo(e.x, e.y)
+                    Mode.ITEM_TAP -> if (moved && dragItem != null) { mode = Mode.ITEM_MOVE; dragItemTo(e.x, e.y) }
+                    Mode.ITEM_MOVE, Mode.ITEM_SCALE -> dragItemTo(e.x, e.y)
                     else -> {}
                 }
             }
@@ -613,6 +705,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     }
                     Mode.LASSO -> selectInLasso(nb.pages[pageIndex])
                     Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> endDrag(cancel = false)
+                    Mode.ITEM_TAP -> if (!moved) onItemTap(pageIndex, dragItem, dragStartX, dragStartY)
+                    Mode.ITEM_MOVE, Mode.ITEM_SCALE -> {
+                        val page = nb.pages[pageIndex]
+                        if (page.items != itemsBefore) push(Items(page, itemsBefore, page.items.toList()))
+                    }
                     Mode.PAN -> velocity?.let { v ->
                         v.addMovement(e); v.computeCurrentVelocity(1000)
                         fling(v.xVelocity, v.yVelocity)
@@ -746,6 +843,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (mode == Mode.WRITE) wet.end()
         if (mode == Mode.LASSO) { lassoPath.rewind(); lassoXY.clear(); selPage = -1; invalidate() }
         if (mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE) endDrag(cancel = true)
+        if (mode == Mode.ITEM_MOVE || mode == Mode.ITEM_SCALE) notebook!!.pages[pageIndex].run {
+            items.clear(); items.addAll(itemsBefore); version++; invalidate()
+        }
         if (mode == Mode.ERASE) {
             val page = notebook!!.pages[pageIndex]
             if (page.strokes != beforeErase) {

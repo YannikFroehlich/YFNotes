@@ -83,6 +83,19 @@ class Ink {
         }
     }
 
+    /** Where pictures come from (set by the owner: a cache in the view, plain decoding in the store). */
+    var images: (String) -> android.graphics.Bitmap? = { null }
+    private val imagePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+
+    /** Items, then the strokes over them. */
+    fun drawContent(c: Canvas, strokes: List<Stroke>, items: List<Item>) {
+        for (i in items) when (i) {
+            is TextItem -> { c.save(); c.translate(i.x, i.y); i.layout.draw(c); c.restore() }
+            is ImageItem -> images(i.file)?.let { c.drawBitmap(it, null, i.bounds, imagePaint) }
+        }
+        drawStrokes(c, strokes)
+    }
+
     /** All strokes of a page: highlighters first (under the ink), then the rest in order. */
     fun drawStrokes(c: Canvas, strokes: List<Stroke>) {
         for (s in strokes) if (s.tool == Tool.HIGHLIGHTER) draw(c, s)
