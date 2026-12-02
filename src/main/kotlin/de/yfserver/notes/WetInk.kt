@@ -30,6 +30,7 @@ class WetInk(context: Context) {
     private val toScreen = Matrix()
     private val clip = RectF() // page area in page coordinates
     private var active = false
+    private var wipe = false
     private var stale = false // UI thread: the last stroke is still in the (off screen) buffer
 
     init {
@@ -46,6 +47,7 @@ class WetInk(context: Context) {
 
     private fun draw(canvas: Canvas) {
         if (!active || drawn >= n) return
+        if (wipe) { wipe = false; canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR) }
         canvas.save()
         canvas.concat(toScreen)
         canvas.clipRect(clip)
@@ -81,6 +83,16 @@ class WetInk(context: Context) {
             if (pts.size < (n + count) * 3) pts = pts.copyOf(maxOf(pts.size * 2, (n + count) * 3))
             System.arraycopy(v, 0, pts, n * 3, count * 3)
             n += count
+        }
+        view.renderFrontBufferedLayer()
+    }
+
+    /** UI thread: the whole stroke changed (hold-to-shape): wipe and draw the new points from the start. */
+    fun replace(values: FloatArray, count: Int) {
+        val v = values.copyOf(count * 3)
+        view.execute {
+            pts = v; n = count; drawn = 0
+            wipe = true
         }
         view.renderFrontBufferedLayer()
     }

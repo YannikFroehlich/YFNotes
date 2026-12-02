@@ -58,6 +58,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        // Debug builds check the shape recognizer once (Shapes.selfTest throws if a threshold change broke it).
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) Shapes.selfTest()
         showLibrary()
     }
 
@@ -216,6 +218,20 @@ class MainActivity : Activity() {
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
         view.onChange = { refreshTools() }
         view.onNote = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        // Lasso actions: a small card at the bottom while something is selected
+        val selBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(SURFACE, px(18), BORDER)
+            elevation = px(4).toFloat()
+            setPadding(px(6), px(6), px(6), px(6))
+            visibility = View.GONE
+            addView(TextView(context).apply { text = "Auswahl"; setTextColor(MUTED); textSize = 14f; setPadding(px(10), 0, px(6), 0) })
+            addView(iconButton(R.drawable.ic_copy, "Duplizieren") { view.duplicateSelection() })
+            addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
+            addView(TextView(context).apply { text = "Farbe: oben antippen"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
+        }
+        view.onSelection = { on -> selBar.visibility = if (on) View.VISIBLE else View.GONE }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -248,6 +264,8 @@ class MainActivity : Activity() {
                 setPadding(px(12), px(12), px(12), px(12))
                 addView(bar)
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(selBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
         })
         refreshTools()
     }
@@ -257,29 +275,46 @@ class MainActivity : Activity() {
         val view = noteView ?: return
         val row = toolRow ?: return
         row.removeAllViews()
-        fun tool(icon: Int, label: String, t: Tool?) = iconButton(icon, label) {
-            if (t == null) view.eraser = true else { view.eraser = false; view.tool = t }
+        // t = pen kind; null with lasso = false is the eraser
+        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false) = iconButton(icon, label) {
+            view.lasso = lasso
+            view.eraser = t == null && !lasso
+            if (t != null) view.tool = t
+            if (!lasso) view.clearSelection()
             if (t == Tool.HIGHLIGHTER && !Ink.isLight(view.color)) view.color = Ink.COLORS[4]
             refreshTools()
-        }.also { b -> if ((t == null && view.eraser) || (t != null && !view.eraser && view.tool == t)) b.background = rounded(ACCENT, px(12)) }
+        }.also { b ->
+            val on = when {
+                lasso -> view.lasso
+                t == null -> view.eraser
+                else -> !view.eraser && !view.lasso && view.tool == t
+            }
+            if (on) b.background = rounded(ACCENT, px(12))
+        }
         row.addView(tool(R.drawable.ic_feather, "Füller", Tool.PEN))
         row.addView(tool(R.drawable.ic_pencil, "Kugelschreiber", Tool.BALLPOINT))
         row.addView(tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER))
         row.addView(tool(R.drawable.ic_eraser, "Radierer", null))
+        row.addView(tool(R.drawable.ic_lasso, "Lasso", null, lasso = true))
         row.addView(divider())
         for (c in Ink.COLORS) row.addView(View(this).apply {
-            val on = !view.eraser && view.color == c
+            val on = !view.eraser && !view.lasso && view.color == c
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(c)
                 setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
             }
             contentDescription = "Farbe"
-            setOnClickListener { view.color = c; view.eraser = false; refreshTools() }
+            setOnClickListener {
+                // With a lasso selection a color recolors it; otherwise it picks the pen color.
+                if (view.hasSelection) view.recolorSelection(c)
+                else { view.color = c; view.eraser = false; view.lasso = false }
+                refreshTools()
+            }
         }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
             marginStart = px(4); marginEnd = px(4)
         })
         // Sizes stay in place for the highlighter (fixed width), only dimmed: the bar must not jump under the pen.
-        val sized = view.tool != Tool.HIGHLIGHTER || view.eraser
+        val sized = view.tool != Tool.HIGHLIGHTER || view.eraser || view.lasso
         row.addView(divider())
         run {
             for ((i, s) in Ink.WIDTHS.withIndex()) row.addView(FrameLayout(this).apply {

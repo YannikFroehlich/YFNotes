@@ -19,7 +19,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = commits
-        versionName = "0.1.$commits"
+        versionName = "0.2.$commits"
     }
     // One key for debug and release builds, so either can be installed over the other without uninstalling
     // (uninstalling deletes the notebooks). Locally keystore.properties (gitignored), in the CI the same key from the
