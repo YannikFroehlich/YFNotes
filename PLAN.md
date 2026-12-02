@@ -93,10 +93,10 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 
 **Phase 2 – v1 vollständig**
 - [x] Endlose Leinwand (Kacheln, 1.0)
-- [x] Lasso: verschieben, skalieren, drehen, umfärben, duplizieren, löschen
-- [x] Formerkennung (Linie, Kreis/Ellipse, Rechteck)
-- [x] PDF importieren und beschreiben, PDF exportieren (Teilen-Menü)
-- [x] Teil-Radierer, Bleistift (ohne Körnung/Neigung)
+- [x] Lasso: verschieben, skalieren, drehen, umfärben, duplizieren, löschen, auf andere Seite verschieben
+- [x] Formerkennung (Linie, Pfeil, Kreis/Ellipse, Rechteck, Dreieck)
+- [x] PDF importieren und beschreiben, PDF & PNG exportieren (Teilen-Menü)
+- [x] Teil-Radierer, Bleistift (mit Körnung und Neigung)
 - [x] Backup/Wiederherstellen (ZIP)
 - [x] Seitenübersicht (springen, einfügen, verschieben, löschen)
 
@@ -107,8 +107,8 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 
 **Phase 4 – später**
 - [x] Sync/Backup zu yfsrv1 (Heimnetz/VPN)
-- [x] Textfelder (Tastatur), Bilder einfügen (verschieben, Größe; ohne Lasso/Drehen)
-- [ ] Handschrift durchsuchen (Texterkennung auf dem Gerät)
+- [x] Textfelder (Tastatur), Bilder einfügen (verschieben, Größe, drehen, Lasso)
+- [x] Handschrift durchsuchen (Texterkennung auf dem Gerät via ML Kit Digital Ink, de-DE)
 
 ## 10. Risiken und offene Punkte
 

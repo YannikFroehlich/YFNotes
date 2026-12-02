@@ -25,6 +25,7 @@ class WetInk(context: Context) {
     private var color = Color.BLACK
     private var width = 1f
     private var pts = FloatArray(0)
+    private var tilts: FloatArray? = null
     private var n = 0      // points received
     private var drawn = 0  // points already in the buffer
     private val toScreen = Matrix()
@@ -53,7 +54,7 @@ class WetInk(context: Context) {
         canvas.clipRect(clip)
         // The highlighter path starts one point back so it connects to what is already drawn.
         val from = if (tool == Tool.HIGHLIGHTER) maxOf(drawn - 1, 0) else drawn
-        ink.drawRange(canvas, tool, color, width, pts, from, n)
+        ink.drawRange(canvas, tool, color, width, pts, from, n, tilts)
         canvas.restore()
         drawn = n
     }
@@ -69,19 +70,26 @@ class WetInk(context: Context) {
         view.translationY = 0f
         view.execute {
             this.tool = tool; this.color = color; this.width = width
-            pts = FloatArray(3 * 256); n = 0; drawn = 0
+            pts = FloatArray(3 * 256); tilts = if (tool == Tool.PENCIL) FloatArray(256) else null; n = 0; drawn = 0
             toScreen.set(m)
             if (bounded) clip.set(0f, 0f, PAGE_W, PAGE_H) else clip.set(-1e9f, -1e9f, 1e9f, 1e9f)
             active = true
         }
     }
 
-    /** UI thread: new points as x, y, pressure triples (a copy is made). */
-    fun add(values: FloatArray, count: Int) {
+    /** UI thread: new points as x, y, pressure triples (a copy is made), plus optional tilt values per point. */
+    fun add(values: FloatArray, count: Int, tiltValues: FloatArray? = null) {
         val v = values.copyOf(count * 3)
+        val t = tiltValues?.copyOf(count)
         view.execute {
             if (pts.size < (n + count) * 3) pts = pts.copyOf(maxOf(pts.size * 2, (n + count) * 3))
             System.arraycopy(v, 0, pts, n * 3, count * 3)
+            if (t != null) {
+                var dst = tilts ?: FloatArray(maxOf(256, n + count))
+                if (dst.size < n + count) dst = dst.copyOf(maxOf(dst.size * 2, n + count))
+                System.arraycopy(t, 0, dst, n, count)
+                tilts = dst
+            }
             n += count
         }
         view.renderFrontBufferedLayer()
@@ -91,7 +99,7 @@ class WetInk(context: Context) {
     fun replace(values: FloatArray, count: Int) {
         val v = values.copyOf(count * 3)
         view.execute {
-            pts = v; n = count; drawn = 0
+            pts = v; tilts = null; n = count; drawn = 0
             wipe = true
         }
         view.renderFrontBufferedLayer()

@@ -52,6 +52,8 @@ android {
 dependencies {
     // Front-buffered rendering (LowLatencyCanvasView) for the stroke in progress, as in YFPaint.
     implementation("androidx.graphics:graphics-core:1.0.4")
-    // FileProvider for sharing exported PDFs. graphics-core already ships this version, declared to compile against it.
+    // FileProvider for sharing exported PDFs/PNGs. graphics-core already ships this version, declared to compile against it.
     implementation("androidx.core:core:1.10.1")
+    // On-device handwriting recognition for searching handwritten notes (de-DE model downloaded once on demand).
+    implementation("com.google.mlkit:digital-ink-recognition:18.1.0")
 }

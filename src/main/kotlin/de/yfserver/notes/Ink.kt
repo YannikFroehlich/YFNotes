@@ -1,9 +1,13 @@
 package de.yfserver.notes
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Shader
 import androidx.core.graphics.ColorUtils
 import kotlin.math.ceil
 
@@ -20,6 +24,10 @@ import kotlin.math.ceil
 class Ink {
 
     private val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val pencilSeg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; shader = grainShader
+    }
+    private val pencilDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = grainShader }
     private val hl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
     }
@@ -91,7 +99,15 @@ class Ink {
     fun drawContent(c: Canvas, strokes: List<Stroke>, items: List<Item>) {
         for (i in items) when (i) {
             is TextItem -> { c.save(); c.translate(i.x, i.y); i.layout.draw(c); c.restore() }
-            is ImageItem -> images(i.file)?.let { c.drawBitmap(it, null, i.bounds, imagePaint) }
+            is ImageItem -> images(i.file)?.let { bmp ->
+                val b = i.bounds
+                if (i.rotation != 0f) {
+                    c.save()
+                    c.rotate(i.rotation, b.centerX(), b.centerY())
+                    c.drawBitmap(bmp, null, b, imagePaint)
+                    c.restore()
+                } else c.drawBitmap(bmp, null, b, imagePaint)
+            }
         }
         drawStrokes(c, strokes)
     }
@@ -102,14 +118,14 @@ class Ink {
         for (s in strokes) if (s.tool != Tool.HIGHLIGHTER) draw(c, s)
     }
 
-    fun draw(c: Canvas, s: Stroke) = drawRange(c, s.tool, s.color, s.width, s.pts, 0, s.count)
+    fun draw(c: Canvas, s: Stroke) = drawRange(c, s.tool, s.color, s.width, s.pts, 0, s.count, s.tilts)
 
     /**
      * Draws points [from, to) of a stroke given as raw values (the live stroke is not a [Stroke] yet). For ink the
      * segment ending at point i is drawn for every i in range, so drawing [a, b) and then [b, c) gives the same
      * pixels as [a, c): that is how WetInk adds to the front buffer without redrawing.
      */
-    fun drawRange(c: Canvas, tool: Tool, color: Int, width: Float, pts: FloatArray, from: Int, to: Int) {
+    fun drawRange(c: Canvas, tool: Tool, color: Int, width: Float, pts: FloatArray, from: Int, to: Int, tilts: FloatArray? = null) {
         if (to <= from) return
         if (tool == Tool.HIGHLIGHTER) {
             hl.color = color
@@ -122,22 +138,25 @@ class Ink {
             c.drawPath(path, hl)
             return
         }
-        seg.color = color
+        val paint = if (tool == Tool.PENCIL) pencilSeg else seg
+        val dotPaint = if (tool == Tool.PENCIL) pencilDot else dot
+        paint.color = color
         for (i in from until to) {
+            val tilt = if (tool == Tool.PENCIL && tilts != null && i < tilts.size) tilts[i].coerceIn(0f, 1f) else 0f
             val w = when (tool) {
                 Tool.PEN -> penWidth(width, pts[3 * i + 2])
-                Tool.PENCIL -> width * PENCIL_WIDTH
+                Tool.PENCIL -> pencilWidth(width, tilt)
                 else -> width
             }
-            // Pencil: pressure sets how dark the graphite is (opaque, so overlapping joints don't add up)
-            if (tool == Tool.PENCIL) seg.color = pencilColor(color, pts[3 * i + 2])
+            // Pencil: pressure sets graphite darkness, tilt widens the stroke and softens shading with paper grain.
+            if (tool == Tool.PENCIL) paint.color = pencilColor(color, pts[3 * i + 2], tilt)
             if (i == 0) {
-                dot.color = seg.color
-                c.drawCircle(pts[0], pts[1], w / 2, dot)
+                dotPaint.color = paint.color
+                c.drawCircle(pts[0], pts[1], w / 2, dotPaint)
                 continue
             }
-            seg.strokeWidth = w
-            c.drawLine(pts[3 * i - 3], pts[3 * i - 2], pts[3 * i], pts[3 * i + 1], seg)
+            paint.strokeWidth = w
+            c.drawLine(pts[3 * i - 3], pts[3 * i - 2], pts[3 * i], pts[3 * i + 1], paint)
         }
     }
 
@@ -149,12 +168,35 @@ class Ink {
     private const val MARGIN_TOP = 96f
     const val HIGHLIGHTER_ALPHA = 0x60
 
+    /** Tileable paper-grain alpha texture for the pencil tool (deterministic LCG, shared across Ink instances). */
+    private val grainShader: BitmapShader by lazy {
+        val sz = 64
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ALPHA_8)
+        val pixels = ByteArray(sz * sz)
+        var s = 0x51F3A9C7
+        for (k in pixels.indices) {
+            s = s * 1664525 + 1013904223
+            val v = (s ushr 24) and 0xFF
+            // Keep alpha in ~135..255 so thin strokes remain legible while showing subtle graphite grain.
+            pixels[k] = (135 + (v * 120) / 255).toByte()
+        }
+        bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(pixels))
+        BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+            setLocalMatrix(Matrix().apply { setScale(0.35f, 0.35f) })
+        }
+    }
+
     /** Pressure 0..1 to the width of a pen stroke. */
     fun penWidth(base: Float, p: Float) = base * (0.35f + 0.65f * p.coerceIn(0f, 1f))
 
     const val PENCIL_WIDTH = 0.75f
-    /** Pencil color at pressure p: from 70 % paper white (light touch) to the full color (hard press). */
-    fun pencilColor(color: Int, p: Float) = ColorUtils.blendARGB(PAPER, color, 0.3f + 0.7f * p.coerceIn(0f, 1f))
+    /** Pencil width: upright is 0.75x base, tilting widens up to ~3x for shading. */
+    fun pencilWidth(base: Float, tilt: Float = 0f) = base * (PENCIL_WIDTH + 2.25f * tilt.coerceIn(0f, 1f))
+    /** Pencil color at pressure p and tilt: tilted shading is slightly lighter like the side of a graphite lead. */
+    fun pencilColor(color: Int, p: Float, tilt: Float = 0f): Int {
+        val factor = (0.3f + 0.7f * p.coerceIn(0f, 1f)) * (1f - 0.35f * tilt.coerceIn(0f, 1f))
+        return ColorUtils.blendARGB(PAPER, color, factor.coerceIn(0.18f, 1f))
+    }
 
     /** Default colors: black, blue, red, green, yellow, orange. */
     val COLORS = intArrayOf(0xFF1C1C1F.toInt(), 0xFF1E5BD8.toInt(), 0xFFD32F2F.toInt(), 0xFF2E7D32.toInt(), 0xFFFFD600.toInt(), 0xFFFF6D00.toInt())

@@ -252,6 +252,54 @@ class Store(context: Context) {
         }
     }
 
+    /** One page (or the endless canvas) rendered as a sharp PNG in the cache, for sharing. */
+    fun exportPng(nb: Notebook, pageIndex: Int, done: (File?) -> Unit) {
+        val page = nb.pages.getOrNull(pageIndex) ?: return done(null)
+        val strokes = page.strokes.toList()
+        val items = page.items.toList()
+        val pdf = page.pdf
+        val pdfPage = page.pdfPage
+        val paper = nb.paper
+        val canvas = nb.canvas
+        val id = nb.id
+        val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
+        queue.execute {
+            ink.images = { loadImage(id, it, 2048) }
+            try {
+                val bmp = if (canvas) {
+                    val a = canvasArea(strokes, items)
+                    val f = minOf(2f, 4096f / maxOf(a.width(), 1f), 4096f / maxOf(a.height(), 1f))
+                    val w = maxOf(1, ceil(a.width() * f).toInt())
+                    val h = maxOf(1, ceil(a.height() * f).toInt())
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+                        drawCanvasArea(Canvas(b), f, a, paper, strokes, items)
+                    }
+                } else {
+                    val scale = 2f
+                    val w = (PAGE_W * scale).toInt()
+                    val h = (PAGE_H * scale).toInt()
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+                        val c = Canvas(b)
+                        c.scale(scale, scale)
+                        if (pdf != null) { ink.drawPaper(c, Paper.BLANK); Pdf.draw(c, Pdf.render(pdfFile(id, pdf), pdfPage)) }
+                        else ink.drawPaper(c, paper)
+                        ink.drawContent(c, strokes, items)
+                    }
+                }
+                exportDir.mkdirs()
+                exportDir.listFiles()?.forEach { it.delete() }
+                val suffix = if (canvas) "" else "-S${pageIndex + 1}"
+                val out = File(exportDir, "$name$suffix.png")
+                out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+                done(out)
+            } catch (e: Throwable) {
+                Log.e("Store", "png export failed", e)
+                done(null)
+            }
+        }
+    }
+
     // ---- backup ----
 
     /** All notebooks into one ZIP (entries `<id>/<file>`). done(count) or done(-1) on failure. */

@@ -254,6 +254,7 @@ class MainActivity : Activity() {
         view.onChange = { refreshTools() }
         view.onNote = { note(it) }
         // Lasso actions: a small card at the bottom while something is selected
+        val moveBtn = if (!nb.canvas) iconButton(R.drawable.ic_pages, "Auf andere Seite verschieben") { moveSelectionDialog(nb) } else null
         val selBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -263,10 +264,14 @@ class MainActivity : Activity() {
             visibility = View.GONE
             addView(TextView(context).apply { text = "Auswahl"; setTextColor(MUTED); textSize = 14f; setPadding(px(10), 0, px(6), 0) })
             addView(iconButton(R.drawable.ic_copy, "Duplizieren") { view.duplicateSelection() })
+            if (moveBtn != null) addView(moveBtn)
             addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
             addView(TextView(context).apply { text = "Farbe: oben antippen"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
         }
-        view.onSelection = { on -> selBar.reveal(on) }
+        view.onSelection = { on ->
+            moveBtn?.visibility = if (nb.pages.size > 1) View.VISIBLE else View.GONE
+            selBar.reveal(on)
+        }
         view.onItemTap = { page, item, x, y -> editItem(nb, page, item, x, y) }
 
         val bar = LinearLayout(this).apply {
@@ -287,9 +292,19 @@ class MainActivity : Activity() {
             undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }.also { addView(it) }
             redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
             addView(divider())
+            addView(iconButton(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) })
             addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
             addView(iconButton(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") })
-            addView(iconButton(R.drawable.ic_upload, "Als PDF teilen") { sharePdf(nb) })
+            addView(iconButton(R.drawable.ic_upload, "Teilen (PDF / PNG)") {}.apply {
+                setOnClickListener { v ->
+                    PopupMenu(context, v).apply {
+                        menu.add("Als PDF teilen").setOnMenuItemClickListener { sharePdf(nb); true }
+                        menu.add(if (nb.canvas) "Leinwand als PNG teilen" else "Aktuelle Seite als PNG teilen")
+                            .setOnMenuItemClickListener { sharePng(nb, if (nb.canvas) 0 else view.currentPage() - 1); true }
+                        show()
+                    }
+                }
+            })
             if (!nb.canvas) {
                 addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
                 addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
@@ -364,7 +379,7 @@ class MainActivity : Activity() {
                 else "Radierer (ganze Striche), nochmal tippen: Bereich"
         }
         tool(R.drawable.ic_lasso, "Lasso", null, lasso = true)
-        tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe", null, text = true)
+        tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe, oben = drehen", null, text = true)
         refreshers += { pill.moveTo(active) }
         row.addView(divider())
         for (c in Ink.COLORS) row.addView(View(this).apply {
@@ -435,6 +450,7 @@ class MainActivity : Activity() {
                         menu.add("Neue Seite danach").setOnMenuItemClickListener { view.insertPage(i + 1); fill(); true }
                         if (i > 0) menu.add("Nach vorne").setOnMenuItemClickListener { view.movePage(i, i - 1); fill(); true }
                         if (i < nb.pages.size - 1) menu.add("Nach hinten").setOnMenuItemClickListener { view.movePage(i, i + 1); fill(); true }
+                        menu.add("Als PNG teilen").setOnMenuItemClickListener { dialog?.dismiss(); sharePng(nb, i); true }
                         if (nb.pages.size > 1) menu.add("Löschen").setOnMenuItemClickListener {
                             AlertDialog.Builder(this@MainActivity).setTitle("Seite ${i + 1} löschen?")
                                 .setMessage("Die Seite und alles darauf wird gelöscht.")
@@ -605,6 +621,105 @@ class MainActivity : Activity() {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
                 .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF teilen"))
         } }
+    }
+
+    private fun sharePng(nb: Notebook, pageIndex: Int) {
+        toast("PNG wird erstellt …")
+        store.exportPng(nb, pageIndex) { file -> ui.post {
+            if (file == null) { toast("PNG-Export fehlgeschlagen"); return@post }
+            val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PNG teilen"))
+        } }
+    }
+
+    /** Picks a destination page and moves the current lasso selection there. */
+    private fun moveSelectionDialog(nb: Notebook) {
+        val view = noteView ?: return
+        val from = view.selectionPage
+        val targets = nb.pages.indices.filter { it != from }
+        if (targets.isEmpty()) return
+        val labels = targets.map { "Seite ${it + 1}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Auf Seite verschieben")
+            .setItems(labels) { _, which -> view.moveSelectionToPage(targets[which]) }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    /** On-device search across typed text and recognized handwriting in the open notebook. */
+    private fun searchDialog(nb: Notebook) {
+        val view = noteView ?: return
+        val field = EditText(this).apply {
+            hint = "Suchbegriff …"
+            inputType = InputType.TYPE_CLASS_TEXT
+            isSingleLine = true
+        }
+        val status = TextView(this).apply {
+            setTextColor(MUTED); textSize = 13f; setPadding(0, px(8), 0, px(4))
+            text = "Durchsucht Textfelder und Handschrift auf dem Gerät."
+        }
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var dialog: AlertDialog? = null
+        fun runSearch() {
+            val q = field.text.toString().trim()
+            if (q.isEmpty()) return
+            results.removeAllViews()
+            status.text = "Suche …"
+            HandwritingSearch.searchNotebook(
+                nb = nb,
+                query = q,
+                onStatus = { msg -> ui.post { status.text = msg } },
+                onDone = { hits, err -> ui.post {
+                    results.removeAllViews()
+                    status.text = when {
+                        err != null && hits.isEmpty() -> err
+                        err != null -> "${hits.size} Treffer (nur Textfelder – $err)"
+                        hits.isEmpty() -> "Keine Treffer für „$q“."
+                        hits.size == 1 -> "1 Treffer:"
+                        else -> "${hits.size} Treffer:"
+                    }
+                    for (hit in hits) {
+                        results.addView(LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = rounded(RAISED, px(12))
+                            setPadding(px(12), px(10), px(12), px(10))
+                            addView(TextView(context).apply {
+                                text = if (nb.canvas) "Leinwand" else "Seite ${hit.pageIndex + 1}"
+                                setTextColor(ACCENT); textSize = 13f
+                            })
+                            addView(TextView(context).apply {
+                                text = hit.snippet; setTextColor(TEXT); textSize = 14f; maxLines = 2
+                            })
+                            setOnClickListener {
+                                if (!nb.canvas) view.showPage(hit.pageIndex)
+                                dialog?.dismiss()
+                            }
+                        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = px(6)
+                        })
+                    }
+                } },
+            )
+        }
+        field.setOnEditorActionListener { _, _, _ -> runSearch(); true }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(24), px(12), px(24), px(8))
+            addView(field)
+            addView(status)
+            addView(ScrollView(context).apply {
+                addView(results)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(240)))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Suchen")
+            .setView(container)
+            .setPositiveButton("Suchen", null)
+            .setNegativeButton("Schließen", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { runSearch() }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        field.requestFocus()
     }
 
     // ---------------- small pieces ----------------

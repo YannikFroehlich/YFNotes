@@ -12,9 +12,10 @@ enum class Paper { BLANK, LINED, GRID, DOTS }
 
 /**
  * One stroke in page coordinates (A4 page = [PAGE_W] x [PAGE_H] units, 4 units per mm).
- * [pts] holds x, y, pressure (0..1) per point. Immutable once finished: undo and the autosave snapshot share it.
+ * [pts] holds x, y, pressure (0..1) per point. [tilts] optionally holds normalized stylus tilt (0..1, pencil shading).
+ * Immutable once finished: undo and the autosave snapshot share it.
  */
-class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArray) {
+class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArray, val tilts: FloatArray? = null) {
     val count get() = pts.size / 3
     /** Bounding box incl. half the width: [left, top, right, bottom]. */
     val bounds: FloatArray = FloatArray(4).also { b ->
@@ -23,7 +24,7 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArr
             val x = pts[3 * i]; val y = pts[3 * i + 1]
             if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y
         }
-        val r = width
+        val r = if (tool == Tool.PENCIL && tilts != null) width * 2.5f else width
         b[0] -= r; b[1] -= r; b[2] += r; b[3] += r
     }
 
@@ -48,7 +49,11 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArr
         val out = ArrayList<Stroke>()
         var start = -1 // first point of the running piece
         fun close(end: Int) { // piece = points [start, end)
-            if (start >= 0 && end - start >= 2) out += Stroke(tool, color, width, pts.copyOfRange(3 * start, 3 * end))
+            if (start >= 0 && end - start >= 2) out += Stroke(
+                tool, color, width,
+                pts.copyOfRange(3 * start, 3 * end),
+                tilts?.copyOfRange(start, end),
+            )
             start = -1
         }
         for (i in 0 until count) {
@@ -89,11 +94,12 @@ class TextItem(val x: Float, val y: Float, val width: Float, val size: Float, va
     override fun moved(dx: Float, dy: Float, f: Float) = TextItem(x + dx, y + dy, width * f, size * f, color, text)
 }
 
-/** A picture (notebook's img/ folder) stretched over left..bottom (its own aspect, kept when it is resized). */
-class ImageItem(val left: Float, val top: Float, val right: Float, val bottom: Float, val file: String) : Item() {
+/** A picture (notebook's img/ folder) stretched over left..bottom (its own aspect, kept when resized), optional [rotation] in degrees. */
+class ImageItem(val left: Float, val top: Float, val right: Float, val bottom: Float, val file: String, val rotation: Float = 0f) : Item() {
     override val bounds get() = android.graphics.RectF(left, top, right, bottom)
     override fun moved(dx: Float, dy: Float, f: Float) =
-        ImageItem(left + dx, top + dy, left + dx + (right - left) * f, top + dy + (bottom - top) * f, file)
+        ImageItem(left + dx, top + dy, left + dx + (right - left) * f, top + dy + (bottom - top) * f, file, rotation)
+    fun rotated(deg: Float) = ImageItem(left, top, right, bottom, file, ((deg % 360f) + 360f) % 360f)
 }
 
 /** A page: its items and strokes in drawing order. The lists are only changed on the UI thread. */
@@ -125,19 +131,21 @@ fun canvasArea(strokes: List<Stroke>, items: List<Item> = emptyList()) = android
  * Binary page format: magic, version, stroke count, then per stroke tool, color, width, point count, points.
  * Version 2 adds the items after the strokes: count, then per item a type byte (0 text: x, y, width, size, color,
  * text; 1 image: left, top, right, bottom, file name).
+ * Version 3 adds optional per-point tilt flag (byte 0/1 + floats) on strokes when present, and item type 2 (image with rotation).
  */
 class PageData(val strokes: MutableList<Stroke>, val items: MutableList<Item>)
 
 object PageFile {
     private const val MAGIC = 0x59464E50 // "YFNP"
-    private const val VERSION = 2
+    private const val VERSION = 3
     private const val MAX_ITEMS = 10_000
     val IMAGE_NAME = Regex("[0-9]{1,20}\\.jpg")
     private const val MAX_POINTS = 1_000_000 // per stroke; a file claiming more is broken
 
     fun write(out: DataOutputStream, strokes: List<Stroke>, items: List<Item>) {
+        val v3 = strokes.any { it.tilts != null } || items.any { it is ImageItem && it.rotation != 0f }
         out.writeInt(MAGIC)
-        out.writeInt(VERSION)
+        out.writeInt(if (v3) 3 else 2)
         out.writeInt(strokes.size)
         for (s in strokes) {
             out.writeByte(s.tool.ordinal)
@@ -145,6 +153,13 @@ object PageFile {
             out.writeFloat(s.width)
             out.writeInt(s.count)
             for (v in s.pts) out.writeFloat(v)
+            if (v3) {
+                val t = s.tilts
+                if (t != null && t.size == s.count) {
+                    out.writeByte(1)
+                    for (v in t) out.writeFloat(v)
+                } else out.writeByte(0)
+            }
         }
         out.writeInt(items.size)
         for (i in items) when (i) {
@@ -154,9 +169,16 @@ object PageFile {
                 out.writeInt(i.color); out.writeUTF(i.text)
             }
             is ImageItem -> {
-                out.writeByte(1)
-                out.writeFloat(i.left); out.writeFloat(i.top); out.writeFloat(i.right); out.writeFloat(i.bottom)
-                out.writeUTF(i.file)
+                if (v3 && i.rotation != 0f) {
+                    out.writeByte(2)
+                    out.writeFloat(i.left); out.writeFloat(i.top); out.writeFloat(i.right); out.writeFloat(i.bottom)
+                    out.writeFloat(i.rotation)
+                    out.writeUTF(i.file)
+                } else {
+                    out.writeByte(1)
+                    out.writeFloat(i.left); out.writeFloat(i.top); out.writeFloat(i.right); out.writeFloat(i.bottom)
+                    out.writeUTF(i.file)
+                }
             }
         }
     }
@@ -177,7 +199,8 @@ object PageFile {
             val count = inp.readInt()
             if (count <= 0 || count > MAX_POINTS) throw IOException("bad point count $count")
             val pts = FloatArray(count * 3) { inp.readFloat() }
-            out.add(Stroke(tool, color, width, pts))
+            val tilts = if (version >= 3 && inp.readUnsignedByte() == 1) FloatArray(count) { inp.readFloat() } else null
+            out.add(Stroke(tool, color, width, pts, tilts))
         }
         val items = ArrayList<Item>()
         if (version >= 2) {
@@ -190,6 +213,12 @@ object PageFile {
                         val l = inp.readFloat(); val t = inp.readFloat(); val r = inp.readFloat(); val b = inp.readFloat()
                         val file = inp.readUTF()
                         if (IMAGE_NAME.matches(file)) items += ImageItem(l, t, r, b, file) // a backup may carry anything
+                    }
+                    2 -> {
+                        val l = inp.readFloat(); val t = inp.readFloat(); val r = inp.readFloat(); val b = inp.readFloat()
+                        val rot = inp.readFloat()
+                        val file = inp.readUTF()
+                        if (IMAGE_NAME.matches(file)) items += ImageItem(l, t, r, b, file, rot)
                     }
                     else -> throw IOException("bad item type")
                 }
