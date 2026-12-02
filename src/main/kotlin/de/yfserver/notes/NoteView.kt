@@ -36,6 +36,7 @@ private const val HOLD_SLOP_PX = 10f
 private const val HANDLE_DP = 22f            // touch radius of the selection's scale handle
 private const val ROTATE_DP = 36f            // rotate handle: this far above the selection's top edge
 private const val LASSO_INSIDE = 0.6f        // share of a stroke's points inside the lasso to select it
+private const val THUMB_W = 240                // px width of a PDF page in the page overview
 private const val TILE = 1024f               // endless canvas: tile side in page units
 private const val CANVAS_MIN_ZOOM = 0.25f    // canvas zooms out further than pages (about 15 tiles in view)
 private const val CANVAS_LIMIT = 200_000f    // canvas extent in each direction (50 m), keeps floats precise
@@ -170,11 +171,21 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         invalidate()
     }
 
-    /** Draws page i into a canvas already scaled to page units (shares the page's render node). */
-    fun drawThumb(c: Canvas, i: Int) {
+    /**
+     * Draws page i into a canvas already scaled to page units. Plain pages share their render node; PDF pages use a
+     * small render of their own (a 300-page PDF would otherwise render every page at full size), and [v] is
+     * invalidated once it is there.
+     */
+    fun drawThumb(c: Canvas, i: Int, v: View) {
         val nb = notebook ?: return
         val page = nb.pages.getOrNull(i) ?: return
-        if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paper)) else drawPage(c, page, nb.paper)
+        if (page.pdf == null) {
+            if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paper)) else drawPage(c, page, nb.paper)
+            return
+        }
+        ink.drawPaper(c, Paper.BLANK)
+        pdfBitmap(page, THUMB_W, thumbCache, thumbPool) { v.invalidate() }?.let { Pdf.draw(c, it) }
+        ink.drawStrokes(c, page.strokes)
     }
 
     // ---- layout ----
@@ -238,8 +249,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             else drawPage(canvas, page, nb.paper)
             if (i == selPage) drawSelection(canvas)
             canvas.restore()
+            seenPages += page.id
         }
+        if (nodes.size > 8) nodes.keys.retainAll(seenPages)
+        seenPages.clear()
     }
+    private val seenPages = HashSet<Long>()
 
     private fun node(page: Page, paper: Paper): RenderNode {
         val cached = nodes[page.id]
@@ -269,18 +284,26 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private val pdfPool = Executors.newSingleThreadExecutor()
     private val pdfPending = HashSet<String>()
 
-    private fun background(page: Page): Bitmap? {
+    private val thumbCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val thumbPool = Executors.newSingleThreadExecutor() // own queue: thumbnails never hold up the page
+
+    private fun background(page: Page) = pdfBitmap(page, Pdf.RENDER_W, pdfCache, pdfPool) { nodes.remove(page.id); invalidate() }
+
+    /** Page's PDF background at width w from cache, or null while it renders on pool (then ready() runs). */
+    private fun pdfBitmap(page: Page, w: Int, cache: LruCache<String, Bitmap>, pool: java.util.concurrent.Executor, ready: () -> Unit): Bitmap? {
         val name = page.pdf ?: return null
-        val key = "$name#${page.pdfPage}"
-        pdfCache.get(key)?.let { return it }
+        val key = "$name#${page.pdfPage}@$w"
+        cache.get(key)?.let { return it }
         if (pdfPending.add(key)) {
             val file = pdfFile(name)
             val index = page.pdfPage
-            pdfPool.execute {
-                val bmp = try { Pdf.render(file, index) } catch (e: Throwable) { null }
+            pool.execute {
+                val bmp = try { Pdf.render(file, index, w) } catch (e: Throwable) { null }
                 post {
                     pdfPending.remove(key)
-                    if (bmp != null) { pdfCache.put(key, bmp); nodes.remove(page.id); invalidate() }
+                    if (bmp != null) { cache.put(key, bmp); ready() }
                 }
             }
         }

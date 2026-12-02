@@ -18,5 +18,20 @@
         <item name="android:textColorSecondary">@color/muted</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:alertDialogTheme">@style/YF.Dialog</item>
+    </style>
+    <!-- Dialogs as rounded cards that grow in, like YFPaint. -->
+    <style name="YF.Dialog" parent="YF.DialogBase">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:colorBackground">@color/surface</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:windowAnimationStyle">@style/YF.CardAnimation</item>
+    </style>
+    <style name="YF.CardAnimation">
+        <item name="android:windowEnterAnimation">@anim/card_enter</item>
+        <item name="android:windowExitAnimation">@anim/card_exit</item>
     </style>
 </resources>
