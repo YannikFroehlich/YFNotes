@@ -58,8 +58,8 @@ class WetInk(context: Context) {
         drawn = n
     }
 
-    /** UI thread. [pageToScreen] maps the stroke's page to the view. */
-    fun begin(tool: Tool, color: Int, width: Float, pageToScreen: Matrix) {
+    /** UI thread. [pageToScreen] maps the stroke's page to the view; [bounded]: clip to the A4 page (not on a canvas). */
+    fun begin(tool: Tool, color: Int, width: Float, pageToScreen: Matrix, bounded: Boolean = true) {
         val m = Matrix(pageToScreen)
         if (stale) {
             stale = false
@@ -71,7 +71,7 @@ class WetInk(context: Context) {
             this.tool = tool; this.color = color; this.width = width
             pts = FloatArray(3 * 256); n = 0; drawn = 0
             toScreen.set(m)
-            clip.set(0f, 0f, PAGE_W, PAGE_H)
+            if (bounded) clip.set(0f, 0f, PAGE_W, PAGE_H) else clip.set(-1e9f, -1e9f, 1e9f, 1e9f)
             active = true
         }
     }

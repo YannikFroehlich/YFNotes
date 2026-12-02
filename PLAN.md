@@ -92,7 +92,7 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Rückgängig/Wiederholen inkl. Fingertipps
 
 **Phase 2 – v1 vollständig**
-- [ ] Endlose Leinwand (Kacheln)
+- [x] Endlose Leinwand (Kacheln, 1.0)
 - [x] Lasso: verschieben, skalieren, drehen, umfärben, duplizieren, löschen
 - [x] Formerkennung (Linie, Kreis/Ellipse, Rechteck)
 - [x] PDF importieren und beschreiben, PDF exportieren (Teilen-Menü)
