@@ -101,9 +101,9 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Seitenübersicht (springen, einfügen, verschieben, löschen)
 
 **Phase 3 – Feinschliff**
-- [ ] Animationen und Details wie YFPaint, Dunkelmodus prüfen
-- [ ] Leistung bei vielen Seiten und großen PDFs auf dem Tablet
-- [ ] README mit Bedienung und bekannten Grenzen, Store-Screenshots
+- [x] Animationen und Details wie YFPaint, Dunkelmodus prüfen
+- [ ] Leistung bei vielen Seiten und großen PDFs auf dem Tablet (Emulator: 300-Seiten-PDF, Speicher begrenzt; Tablet fehlt)
+- [x] README mit Bedienung und bekannten Grenzen, Store-Screenshots
 
 **Phase 4 – später**
 - [ ] Sync/Backup zu yfsrv1

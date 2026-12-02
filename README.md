@@ -17,6 +17,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
 - **Sichern:** „…“ → „Alle sichern (ZIP)“ speichert alle Notizbücher in eine Datei. „Wiederherstellen (ZIP)“ holt sie zurück; vorhandene Notizbücher werden nie überschrieben.
 - Gespeichert wird automatisch kurz nach jeder Änderung und beim Verlassen.
+- Hell und dunkel folgen der Systemeinstellung. Die Seiten bleiben immer hell wie Papier.
 
 ## Bekannte Grenzen
 
@@ -26,6 +27,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - Die Art (Seiten oder Leinwand) wird beim Anlegen festgelegt und lässt sich nicht umstellen. PDFs lassen sich nur als Seiten-Notizbuch importieren.
 - Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“.
 - PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
+- Große PDFs (getestet mit 300 Seiten im Emulator): Beim schnellen Scrollen erscheinen die PDF-Seiten mit kurzer Verzögerung. Auf dem Tablet noch nicht gemessen.
 
 ## Installieren
 
