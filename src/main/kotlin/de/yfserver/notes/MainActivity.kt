@@ -97,7 +97,8 @@ class MainActivity : Activity() {
 
     // ---------------- library ----------------
 
-    private fun showLibrary() {
+    private fun showLibrary(sync: Boolean = true) {
+        if (sync) syncNow(manual = false)
         val grid = GridLayout(this).apply {
             columnCount = maxOf(2, (resources.configuration.screenWidthDp - 48) / 220)
             useDefaultMargins = false
@@ -117,6 +118,7 @@ class MainActivity : Activity() {
                         menu.add("PDF importieren").setOnMenuItemClickListener { pick(PICK_PDF, "application/pdf"); true }
                         menu.add("Alle sichern (ZIP)").setOnMenuItemClickListener { backupAll(); true }
                         menu.add("Wiederherstellen (ZIP)").setOnMenuItemClickListener { pick(RESTORE_FROM, "application/zip"); true }
+                        menu.add(if (syncUrl.isEmpty()) "Sync einrichten" else "Sync …").setOnMenuItemClickListener { syncSettings(); true }
                         show()
                     }
                 }
@@ -464,9 +466,44 @@ class MainActivity : Activity() {
             .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(name) })
             .setPositiveButton("OK") { _, _ ->
                 nb.name = name.text.toString().trim().ifEmpty { nb.name }
+                nb.modified = System.currentTimeMillis()
                 titleView?.text = nb.name
                 store.save(nb)
             }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    // ---------------- sync with yfsrv1 ----------------
+
+    private val prefs get() = getSharedPreferences("yfnotes", MODE_PRIVATE)
+    private val syncUrl get() = prefs.getString("sync_url", "") ?: ""
+    private var lastSync = 0L
+
+    /** Syncs when set up; automatic runs (library shown) at most every 30 s and quietly unless something happened. */
+    private fun syncNow(manual: Boolean) {
+        val url = syncUrl
+        if (url.isEmpty() || (!manual && System.currentTimeMillis() - lastSync < 30_000)) return
+        lastSync = System.currentTimeMillis()
+        if (manual) note("Synchronisiere …")
+        store.sync(url, open?.id) { msg, error -> ui.post {
+            if (msg != null && (manual || !error)) note(msg, long = error)
+            else if (manual) note("Sync: alles aktuell")
+            if (msg != null && !error && open == null) showLibrary(sync = false)
+        } }
+    }
+
+    private fun syncSettings() {
+        val field = EditText(this).apply {
+            setText(syncUrl.ifEmpty { "http://192.168.178.175:8097" }); inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        AlertDialog.Builder(this).setTitle("Sync mit yfsrv1")
+            .setMessage("Adresse des Sync-Dienstes. Erreichbar nur im Heimnetz oder über das FritzBox-VPN. Synchronisiert wird beim Öffnen der Bibliothek.")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(field) })
+            .setPositiveButton("Speichern und synchronisieren") { _, _ ->
+                prefs.edit().putString("sync_url", field.text.toString().trim()).apply()
+                syncNow(manual = true)
+            }
+            .setNeutralButton("Sync aus") { _, _ -> prefs.edit().remove("sync_url").apply(); note("Sync aus") }
             .setNegativeButton("Abbrechen", null).show()
     }
 

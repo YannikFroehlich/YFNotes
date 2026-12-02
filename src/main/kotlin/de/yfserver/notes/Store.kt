@@ -139,7 +139,7 @@ class Store(context: Context) {
     fun rename(id: Long, name: String, done: () -> Unit) = queue.execute {
         try {
             val f = File(dir(id), "notebook.json")
-            val j = JSONObject(f.readText()).put("name", name)
+            val j = JSONObject(f.readText()).put("name", name).put("modified", System.currentTimeMillis()) // sync sees the rename
             writeAtomic(f) { it.writeText(j.toString()) }
         } catch (e: Exception) {
             Log.w("Store", "rename $id failed: $e")
@@ -281,6 +281,175 @@ class Store(context: Context) {
             DataInputStream(BufferedInputStream(f.inputStream())).use { PageFile.read(it) }
         }
         if (id <= 0) throw IOException("bad id")
+    }
+
+    // ---- sync ----
+    // The server (yfsrv1, nginx, LAN only) holds the same layout as filesDir/notebooks under <base>/notes/<id>/.
+    // sync.json remembers each notebook's "modified" at the last sync (the base). Per notebook:
+    // only local changed -> upload; only remote changed -> download; both -> the remote one is kept as a copy
+    // "(Konflikt)" and the local one uploaded. A deletion on one side is repeated on the other while the other side
+    // is unchanged; deleted notebooks go to <base>/trash/ on the server, never away. An empty server while the base
+    // knows notebooks counts as a reset server: nothing is deleted locally, everything is uploaded again.
+    // Runs on the queue, so it never overlaps a save; the notebook open in the editor (skip) waits for the next sync.
+
+    private val syncState = File(root.parentFile, "sync.json")
+
+    /** done(message or null when nothing happened, error) */
+    fun sync(base: String, skip: Long?, done: (String?, Boolean) -> Unit) = queue.execute {
+        try {
+            val url = base.trimEnd('/')
+            val state = if (syncState.exists()) JSONObject(syncState.readText()) else JSONObject()
+            val remote = HashMap<Long, Long>() // id -> modified
+            for (e in listRemote("$url/notes/")) {
+                val id = e.optString("name").toLongOrNull() ?: continue
+                if (e.optString("type") != "directory") continue
+                val j = runCatching { JSONObject(String(get("$url/notes/$id/notebook.json"), Charsets.UTF_8)) }.getOrNull() ?: continue
+                remote[id] = j.optLong("modified")
+            }
+            val local = HashMap<Long, Long>()
+            for (d in root.listFiles().orEmpty()) {
+                val id = d.name.toLongOrNull() ?: continue
+                val j = runCatching { JSONObject(File(d, "notebook.json").readText()) }.getOrNull() ?: continue
+                local[id] = j.optLong("modified")
+            }
+            val known = state.keys().asSequence().mapNotNull { it.toLongOrNull() }.toSet()
+            val reset = remote.isEmpty() && known.isNotEmpty()
+            var up = 0; var down = 0; var gone = 0; var copies = 0
+            val onServer = if (reset) HashSet() else HashSet(remote.keys) // what the server holds after this run
+            for (id in known + local.keys + remote.keys) {
+                if (id == skip) continue
+                val b = if (state.has("$id")) state.getLong("$id") else null
+                val l = local[id]; val r = if (reset) null else remote[id]
+                val lChanged = l != b; val rChanged = r != b
+                when {
+                    l == r -> {}
+                    l == null && !rChanged -> { trashRemote(url, id); onServer -= id; gone++ } // deleted here
+                    r == null && !lChanged && !reset -> { dir(id).deleteRecursively(); gone++ } // deleted there
+                    r == null -> { upload(url, id); onServer += id; up++ }
+                    l == null || !lChanged -> { download(url, id, id); down++ }
+                    !rChanged -> { upload(url, id); up++ }
+                    else -> { // both changed: keep theirs as a copy, then ours wins
+                        download(url, id, newId()); copies++
+                        upload(url, id); up++
+                    }
+                }
+            }
+            // New base: what both sides hold now. A conflict copy is only here yet: no base, so it is uploaded next time.
+            val next = JSONObject()
+            for (d in root.listFiles().orEmpty()) {
+                val id = d.name.toLongOrNull() ?: continue
+                if (id == skip) { if (state.has("$id")) next.put("$id", state.getLong("$id")); continue }
+                if (id !in onServer) continue
+                val j = runCatching { JSONObject(File(d, "notebook.json").readText()) }.getOrNull() ?: continue
+                next.put("$id", j.optLong("modified"))
+            }
+            writeAtomic(syncState) { it.writeText(next.toString()) }
+            val parts = listOfNotNull(
+                if (up > 0) "$up hochgeladen" else null, if (down > 0) "$down geholt" else null,
+                if (gone > 0) "$gone gelöscht" else null, if (copies > 0) "$copies Konflikt-Kopie" else null,
+            )
+            done(if (parts.isEmpty()) null else "Sync: " + parts.joinToString(", "), false)
+        } catch (e: Throwable) {
+            Log.w("Store", "sync failed: $e")
+            done("Sync fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}", true)
+        }
+    }
+
+    private fun newId(): Long {
+        var id = System.currentTimeMillis()
+        while (dir(id).exists()) id++
+        return id
+    }
+
+    /** All files of a local notebook folder, relative ("notebook.json", "pdf/1.pdf"), only the backup's own names. */
+    private fun localFiles(id: Long) = dir(id).walkTopDown().filter { it.isFile }
+        .map { it.relativeTo(dir(id)).invariantSeparatorsPath }.filter { BACKUP_ENTRY.matches("$id/$it") }.toList()
+
+    private fun remoteFiles(url: String, id: Long): Map<String, Long> { // relative name -> size
+        val out = HashMap<String, Long>()
+        for (e in listRemote("$url/notes/$id/")) {
+            val name = e.optString("name")
+            if (e.optString("type") == "file") out[name] = e.optLong("size")
+            else if (name == "pdf") for (p in listRemote("$url/notes/$id/pdf/")) if (p.optString("type") == "file") out["pdf/" + p.optString("name")] = p.optLong("size")
+        }
+        return out.filterKeys { BACKUP_ENTRY.matches("$id/$it") }
+    }
+
+    private fun upload(url: String, id: Long) {
+        val have = remoteFiles(url, id)
+        val files = localFiles(id)
+        // Pages and PDFs first, notebook.json last: an upload that breaks off leaves the old notebook.json in charge.
+        for (f in files.sortedBy { it == "notebook.json" }) {
+            val file = File(dir(id), f)
+            if (f.startsWith("pdf/") && have[f] == file.length()) continue // PDFs never change under their name
+            request("PUT", "$url/notes/$id/$f", file)
+        }
+        for (f in have.keys - files.toSet()) request("DELETE", "$url/notes/$id/$f")
+    }
+
+    /** Remote notebook [id] into the local folder of [as], checked like a restored backup before it replaces it. */
+    private fun download(url: String, id: Long, `as`: Long) {
+        val tmp = File(root.parentFile, "sync-tmp").apply { deleteRecursively(); mkdirs() }
+        try {
+            for (f in remoteFiles(url, id).keys) {
+                val target = File(tmp, f).apply { parentFile!!.mkdirs() }
+                open("GET", "$url/notes/$id/$f").run { inputStream.use { copyLimited(it, target, Pdf.MAX_BYTES) }; disconnect() }
+            }
+            if (`as` != id) { // a conflict copy: own id and a name that says so
+                val j = JSONObject(File(tmp, "notebook.json").readText())
+                j.put("name", j.getString("name") + " (Konflikt)")
+                File(tmp, "notebook.json").writeText(j.toString())
+            }
+            read(id = `as`, from = tmp)
+            val old = File(root.parentFile, "sync-old").apply { deleteRecursively() }
+            if (dir(`as`).exists() && !dir(`as`).renameTo(old)) throw IOException("cannot replace ${`as`}")
+            if (!tmp.renameTo(dir(`as`))) { old.renameTo(dir(`as`)); throw IOException("cannot move ${`as`} in") }
+            old.deleteRecursively()
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    /** Copies the notebook to <base>/trash/<id>-<time>/, then deletes it (HttpURLConnection has no MOVE). */
+    private fun trashRemote(url: String, id: Long) {
+        val trash = "$url/trash/$id-${System.currentTimeMillis()}"
+        val tmp = File(root.parentFile, "sync-trash.tmp")
+        try {
+            for (f in remoteFiles(url, id).keys) {
+                open("GET", "$url/notes/$id/$f").run { inputStream.use { copyLimited(it, tmp, Pdf.MAX_BYTES) }; disconnect() }
+                request("PUT", "$trash/$f", tmp)
+            }
+        } finally {
+            tmp.delete()
+        }
+        request("DELETE", "$url/notes/$id/")
+    }
+
+    private fun listRemote(u: String): List<JSONObject> {
+        val c = open("GET", u)
+        if (c.responseCode == 404) { c.disconnect(); return emptyList() }
+        val a = JSONArray(c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }); c.disconnect()
+        return List(a.length()) { a.getJSONObject(it) }
+    }
+
+    private fun get(u: String): ByteArray = open("GET", u).run { val b = inputStream.use { it.readBytes() }; disconnect(); b }
+
+    private fun request(method: String, u: String, body: File? = null) {
+        val c = open(method, u)
+        if (body != null) {
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(body.length())
+            c.outputStream.use { out -> body.inputStream().use { it.copyTo(out) } }
+        }
+        val code = c.responseCode; c.disconnect()
+        if (code !in 200..299 && !(method == "DELETE" && code == 404)) throw IOException("$method ${u.substringAfterLast("/notes/")}: HTTP $code")
+    }
+
+    private fun open(method: String, u: String) = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+        requestMethod = method
+        connectTimeout = 5000
+        readTimeout = 30000
+        if (method == "GET") { connect(); if (responseCode !in 200..299 && responseCode != 404) throw IOException("GET ${u.substringAfterLast("/notes/")}: HTTP $responseCode") }
     }
 
     // ---- helpers ----

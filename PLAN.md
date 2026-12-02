@@ -56,7 +56,7 @@ Notizen werden als **Vektor-Striche** gespeichert, nicht als Pixel wie in YFPain
 - Autosave kurz nach jeder Änderung und beim Verlassen, über eine Warteschlange und mit Temp-Datei + Umbenennen (wie YFPaint).
 - Defekte Dateien nicht überschreiben, sondern umbenennen; beim Lesen Größen prüfen.
 - **Backup:** alle Notizbücher als ZIP sichern und wiederherstellen (Wiederherstellen überschreibt nie).
-- **Sync (Phase 4):** später zu yfsrv1, z. B. als kleiner Dienst hinter Keycloak oder als WebDAV-Ordner. Die Dateistruktur oben ist so gewählt, dass einzelne Seiten synchronisiert werden können.
+- **Sync (Phase 4, umgesetzt):** nginx auf yfsrv1 (`~/services/notes-sync`, Port 8097, nur 192.168.178.0/24, kein Login, Daten im nächtlichen Offsite-Backup). Gleiche Ordnerstruktur unter `/notes/<id>/`, abgleichen pro Notizbuch über `modified` und `sync.json` (Stand beim letzten Sync), Konflikt = Kopie, Löschen = Papierkorb `/trash/`.
 
 ## 7. Oberfläche
 
@@ -106,7 +106,7 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] README mit Bedienung und bekannten Grenzen, Store-Screenshots
 
 **Phase 4 – später**
-- [ ] Sync/Backup zu yfsrv1
+- [x] Sync/Backup zu yfsrv1 (Heimnetz/VPN)
 - [ ] Textfelder (Tastatur), Bilder einfügen
 - [ ] Handschrift durchsuchen (Texterkennung auf dem Gerät)
 
