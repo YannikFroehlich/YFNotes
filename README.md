@@ -2,24 +2,25 @@
 
 Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S7+ mit S Pen. Gleiche Familie wie [YFPaint](https://github.com/YannikFroehlich/YFPaint): gleiches Design, Verteilung über den YFAppstore.
 
-**Stand:** 0.3: Schreiben, Lasso, Formerkennung, PDF, Backup. Was noch kommt, steht in [PLAN.md](PLAN.md).
+**Stand:** 0.4: Schreiben, Lasso, Formerkennung, PDF, Backup, Seitenübersicht. Was noch kommt, steht in [PLAN.md](PLAN.md).
 
 ## Bedienung
 
 - **Bibliothek:** „Neues Notizbuch“ (Name, Papier: leer, liniert, kariert, gepunktet). Tippen öffnet, lange drücken: umbenennen, löschen.
-- **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
+- **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Bleistift (Druck macht ihn dunkler), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
 - **Formen:** Stift am Ende eines Strichs kurz liegen lassen: aus einer krakeligen Linie, einem Kreis oder Rechteck wird eine saubere Form.
-- **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt ziehen = größer/kleiner, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.
-- **Radierer:** löscht ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
+- **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.
+- **Radierer:** löscht ganze Striche. Den aktiven Radierer nochmal antippen: radiert nur den Bereich unter dem Stift (kleiner Punkt am Symbol); nochmal antippen: wieder ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
 - **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen.
-- **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Seiten-Symbol (gilt fürs ganze Notizbuch).
+- **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
 - **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
 - **Sichern:** „…“ → „Alle sichern (ZIP)“ speichert alle Notizbücher in eine Datei. „Wiederherstellen (ZIP)“ holt sie zurück; vorhandene Notizbücher werden nie überschrieben.
 - Gespeichert wird automatisch kurz nach jeder Änderung und beim Verlassen.
 
 ## Bekannte Grenzen
 
-- Der Radierer löscht ganze Striche, noch keine Teile.
+- Seiten einfügen, verschieben und löschen lässt sich nicht rückgängig machen (Löschen fragt vorher).
+- Der Bleistift hat noch keine Körnung und reagiert nicht auf Neigung.
 - Keine Bewegungsvorhersage beim Schreiben; ob die Latenz reicht, zeigt der Test auf dem Tablet.
 - Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“.
 - PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.

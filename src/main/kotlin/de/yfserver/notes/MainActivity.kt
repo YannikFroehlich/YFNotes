@@ -269,6 +269,7 @@ class MainActivity : Activity() {
             addView(divider())
             addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
             addView(iconButton(R.drawable.ic_upload, "Als PDF teilen") { sharePdf(nb) })
+            addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
             addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
         }
         setContentView(FrameLayout(this).apply {
@@ -293,6 +294,10 @@ class MainActivity : Activity() {
         row.removeAllViews()
         // t = pen kind; null with lasso = false is the eraser
         fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false) = iconButton(icon, label) {
+            if (t == null && !lasso && view.eraser) {
+                view.partialErase = !view.partialErase
+                Toast.makeText(this, if (view.partialErase) "Radierer: Bereich" else "Radierer: ganze Striche", Toast.LENGTH_SHORT).show()
+            }
             view.lasso = lasso
             view.eraser = t == null && !lasso
             if (t != null) view.tool = t
@@ -308,9 +313,14 @@ class MainActivity : Activity() {
             if (on) b.background = rounded(ACCENT, px(12))
         }
         row.addView(tool(R.drawable.ic_feather, "Füller", Tool.PEN))
-        row.addView(tool(R.drawable.ic_pencil, "Kugelschreiber", Tool.BALLPOINT))
+        row.addView(tool(R.drawable.ic_pen, "Kugelschreiber", Tool.BALLPOINT))
+        row.addView(tool(R.drawable.ic_pencil, "Bleistift", Tool.PENCIL))
         row.addView(tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER))
-        row.addView(tool(R.drawable.ic_eraser, "Radierer", null))
+        row.addView(tool(R.drawable.ic_eraser, if (view.partialErase) "Radierer (Bereich), nochmal tippen: ganze Striche"
+            else "Radierer (ganze Striche), nochmal tippen: Bereich", null).apply {
+            if (view.partialErase) foreground = android.graphics.drawable.InsetDrawable( // small dot: area eraser
+                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, px(29), px(29), px(5), px(5))
+        })
         row.addView(tool(R.drawable.ic_lasso, "Lasso", null, lasso = true))
         row.addView(divider())
         for (c in Ink.COLORS) row.addView(View(this).apply {
@@ -346,6 +356,52 @@ class MainActivity : Activity() {
         }
         undoBtn?.alpha = if (view.canUndo) 1f else 0.35f
         redoBtn?.alpha = if (view.canRedo) 1f else 0.35f
+    }
+
+    /** All pages as thumbnails: tap jumps there, long press inserts, moves or deletes. */
+    private fun pageOverview(nb: Notebook) {
+        val view = noteView ?: return
+        val grid = GridLayout(this).apply { columnCount = maxOf(2, (resources.configuration.screenWidthDp - 64) / 150) }
+        var dialog: AlertDialog? = null
+        fun fill() {
+            grid.removeAllViews()
+            for (i in nb.pages.indices) grid.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(px(6), px(6), px(6), px(6))
+                addView(object : View(context) {
+                    override fun onDraw(c: android.graphics.Canvas) {
+                        c.scale(width / PAGE_W, width / PAGE_W)
+                        view.drawThumb(c, i)
+                    }
+                }.apply { background = rounded(Ink.PAPER, px(4), BORDER); clipToOutline = true },
+                    LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
+                addView(TextView(context).apply { text = "${i + 1}"; setTextColor(MUTED); textSize = 13f; gravity = Gravity.CENTER })
+                setOnClickListener { view.showPage(i); dialog?.dismiss() }
+                setOnLongClickListener { v ->
+                    PopupMenu(context, v).apply {
+                        menu.add("Neue Seite davor").setOnMenuItemClickListener { view.insertPage(i); fill(); true }
+                        menu.add("Neue Seite danach").setOnMenuItemClickListener { view.insertPage(i + 1); fill(); true }
+                        if (i > 0) menu.add("Nach vorne").setOnMenuItemClickListener { view.movePage(i, i - 1); fill(); true }
+                        if (i < nb.pages.size - 1) menu.add("Nach hinten").setOnMenuItemClickListener { view.movePage(i, i + 1); fill(); true }
+                        if (nb.pages.size > 1) menu.add("Löschen").setOnMenuItemClickListener {
+                            AlertDialog.Builder(this@MainActivity).setTitle("Seite ${i + 1} löschen?")
+                                .setMessage("Die Seite und alles darauf wird gelöscht.")
+                                .setPositiveButton("Löschen") { _, _ -> view.deletePage(i); fill() }
+                                .setNegativeButton("Abbrechen", null).show()
+                            true
+                        }
+                        show()
+                    }
+                    true
+                }
+            })
+        }
+        fill()
+        dialog = AlertDialog.Builder(this).setTitle("Seiten")
+            .setView(ScrollView(this).apply { setPadding(px(16), px(8), px(16), 0); addView(grid) })
+            .setNegativeButton("Schließen", null)
+            .show()
     }
 
     private fun choosePaper(nb: Notebook) {

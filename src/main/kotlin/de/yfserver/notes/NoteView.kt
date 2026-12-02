@@ -18,6 +18,7 @@ import android.widget.OverScroller
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -32,6 +33,7 @@ private const val MIN_ZOOM = 0.5f
 private const val SHAPE_HOLD_MS = 600L       // pen resting this long at the end of a stroke turns it into a shape
 private const val HOLD_SLOP_PX = 10f
 private const val HANDLE_DP = 22f            // touch radius of the selection's scale handle
+private const val ROTATE_DP = 36f            // rotate handle: this far above the selection's top edge
 private const val LASSO_INSIDE = 0.6f        // share of a stroke's points inside the lasso to select it
 
 /**
@@ -53,6 +55,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     var tool = Tool.PEN
     var eraser = false
+    var partialErase = false // eraser rubs out the part under it instead of whole strokes
     var lasso = false
     var onSelection: (Boolean) -> Unit = {} // a lasso selection appeared or went away (action bar)
     var color = Ink.COLORS[0]
@@ -72,10 +75,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22000000 }
 
     // ---- undo ----
-    private sealed interface Op
-    private class Add(val page: Page, val stroke: Stroke) : Op
-    private class Erase(val page: Page, val removed: List<Pair<Int, Stroke>>) : Op // index in the list before
-    private class Replace(val page: Page, val before: List<Stroke>, val after: List<Stroke>) : Op // lasso edits
+    private sealed interface Op { val page: Page }
+    private class Add(override val page: Page, val stroke: Stroke) : Op
+    private class Replace(override val page: Page, val before: List<Stroke>, val after: List<Stroke>) : Op // erase, lasso edits
     private val undo = ArrayList<Op>()
     private val redo = ArrayList<Op>()
     val canUndo get() = undo.isNotEmpty()
@@ -86,13 +88,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun perform(op: Op) = when (op) {
         is Add -> op.page.strokes.add(op.stroke)
-        is Erase -> op.removed.asReversed().forEach { (i, _) -> op.page.strokes.removeAt(i) }.let { true }
         is Replace -> op.page.strokes.run { clear(); addAll(op.after) }
     }
 
     private fun revert(op: Op) = when (op) {
         is Add -> op.page.strokes.remove(op.stroke)
-        is Erase -> op.removed.forEach { (i, s) -> op.page.strokes.add(i, s) }.let { true }
         is Replace -> op.page.strokes.run { clear(); addAll(op.before) }
     }
 
@@ -103,8 +103,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun edited(op: Op) {
-        val page = when (op) { is Add -> op.page; is Erase -> op.page; is Replace -> op.page }
-        page.version++
+        op.page.version++
         notebook?.modified = System.currentTimeMillis()
         invalidate()
         onEdit()
@@ -113,14 +112,64 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     fun addPage() {
         val nb = notebook ?: return
-        nb.pages.add(Page(System.currentTimeMillis()))
-        nb.modified = System.currentTimeMillis()
-        onEdit()
+        insertPage(nb.pages.size)
         // Scroll so the new page is in view
         scrollY0 = min(scrollY0, height - pageTop(nb.pages.size - 1) * scale - (PAGE_H * scale).coerceAtMost(height * 0.8f))
         clampScroll()
         invalidate()
         onNote("Seite ${nb.pages.size} hinzugefügt")
+    }
+
+    // Page changes are not undo steps (the overview asks before deleting). Ops keep their Page, not an index, so
+    // undo still works after pages moved; a deleted page's ops are dropped.
+    fun insertPage(at: Int) {
+        val nb = notebook ?: return
+        val id = max(System.currentTimeMillis(), (nb.pages.maxOfOrNull { it.id } ?: 0) + 1) // unique even when fast
+        nb.pages.add(at, Page(id))
+        nb.pages[0].version++ // the first page may be another one now: new library thumbnail
+        pagesChanged(nb)
+    }
+
+    fun movePage(from: Int, to: Int) {
+        val nb = notebook ?: return
+        if (to !in nb.pages.indices || from == to) return
+        nb.pages.add(to, nb.pages.removeAt(from))
+        nb.pages[0].version++
+        pagesChanged(nb)
+    }
+
+    fun deletePage(i: Int) {
+        val nb = notebook ?: return
+        if (nb.pages.size <= 1) return
+        val page = nb.pages.removeAt(i)
+        undo.removeAll { it.page === page }; redo.removeAll { it.page === page }
+        nodes.remove(page.id)
+        nb.pages[0].version++
+        pagesChanged(nb)
+    }
+
+    private fun pagesChanged(nb: Notebook) {
+        clearSelection()
+        nb.modified = System.currentTimeMillis()
+        clampScroll()
+        invalidate()
+        onEdit()
+        onChange()
+    }
+
+    /** Scrolls so page i's top is just below the toolbar. */
+    fun showPage(i: Int) {
+        scroller.forceFinished(true)
+        scrollY0 = resources.displayMetrics.density * 72 - pageTop(i) * scale
+        clampScroll()
+        invalidate()
+    }
+
+    /** Draws page i into a canvas already scaled to page units (shares the page's render node). */
+    fun drawThumb(c: Canvas, i: Int) {
+        val nb = notebook ?: return
+        val page = nb.pages.getOrNull(i) ?: return
+        if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paper)) else drawPage(c, page, nb.paper)
     }
 
     // ---- layout ----
@@ -235,7 +284,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private var selPage = -1
     private var sel: List<Stroke> = emptyList()
     private val selBounds = RectF()       // page coordinates
-    private val selDrag = Matrix()        // while moving/scaling
+    private val selDrag = Matrix()        // while moving/scaling/rotating
     private var dragBefore: List<Stroke> = emptyList()
     private var dragStartX = 0f
     private var dragStartY = 0f
@@ -250,12 +299,17 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         dash.pathEffect = DashPathEffect(floatArrayOf(10f / scale, 8f / scale), 0f)
         if (mode == Mode.LASSO) c.drawPath(lassoPath, dash)
         if (sel.isEmpty()) return
-        val dragging = mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE
+        val dragging = mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE
         if (dragging) { c.save(); c.concat(selDrag); ink.drawStrokes(c, sel); c.restore() }
-        val r = RectF(selBounds)
-        if (dragging) selDrag.mapRect(r)
-        c.drawRect(r, dash)
-        c.drawCircle(r.right, r.bottom, 9f / scale, handlePaint)
+        // Frame and handles follow the drag matrix, so the frame turns along while rotating.
+        val b = selBounds
+        val lift = ROTATE_DP * resources.displayMetrics.density / scale
+        val h = floatArrayOf(b.right, b.bottom, b.centerX(), b.top, b.centerX(), b.top - lift)
+        val frame = Path().apply { addRect(b, Path.Direction.CW); moveTo(h[2], h[3]); lineTo(h[4], h[5]) }
+        if (dragging) { frame.transform(selDrag); selDrag.mapPoints(h) }
+        c.drawPath(frame, dash)
+        c.drawCircle(h[0], h[1], 9f / scale, handlePaint)
+        c.drawCircle(h[4], h[5], 9f / scale, handlePaint)
     }
 
     fun clearSelection() {
@@ -325,14 +379,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         return Stroke(s.tool, s.color, s.width * widthScale, pts)
     }
 
-    private fun startDrag(scaling: Boolean) {
+    private fun startDrag(how: Mode) {
         val page = notebook!!.pages[selPage]
         dragBefore = page.strokes.toList()
         val selected = sel.toHashSet()
         page.strokes.removeAll { it in selected }
         page.version++
         selDrag.reset()
-        mode = if (scaling) Mode.SEL_SCALE else Mode.SEL_MOVE
+        mode = how
     }
 
     private fun dragTo(x: Float, y: Float) {
@@ -340,7 +394,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val dx = tmp[0] - dragStartX; val dy = tmp[1] - dragStartY
         selDrag.reset()
         if (mode == Mode.SEL_MOVE) selDrag.setTranslate(dx, dy)
-        else {
+        else if (mode == Mode.SEL_ROTATE) {
+            val cx = selBounds.centerX(); val cy = selBounds.centerY()
+            val a = atan2(tmp[1] - cy, tmp[0] - cx) - atan2(dragStartY - cy, dragStartX - cx)
+            selDrag.setRotate(Math.toDegrees(a.toDouble()).toFloat(), cx, cy)
+        } else {
             val w = max(selBounds.width(), 1f); val h = max(selBounds.height(), 1f)
             val f = max((w + dx) / w, (h + dy) / h).coerceIn(0.1f, 10f)
             selDrag.setScale(f, f, selBounds.left, selBounds.top)
@@ -352,9 +410,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val page = notebook!!.pages[selPage]
         page.strokes.clear(); page.strokes.addAll(dragBefore); page.version++
         if (cancel || selDrag.isIdentity) { invalidate(); return }
-        val v = FloatArray(9); selDrag.getValues(v)
         val m = Matrix(selDrag)
-        val f = v[Matrix.MSCALE_X]
+        val f = m.mapRadius(1f) // width factor: 1 for move and rotate
         mode = Mode.NONE // editSelection draws the result without the drag matrix
         editSelection { transformed(it, m, f) }
     }
@@ -362,7 +419,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // ---- input ----
     private var stylusSeen = false
     private var mode = Mode.NONE
-    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, LASSO, SEL_MOVE, SEL_SCALE }
+    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE }
     private var pageIndex = -1
     private var pts = FloatArray(3 * 512)
     private var n = 0
@@ -402,12 +459,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 mode = when {
                     !writes -> Mode.PAN.also { velocity = VelocityTracker.obtain().apply { addMovement(e) } }
                     selectionHit(e.x, e.y) != null -> {
-                        val scaling = selectionHit(e.x, e.y) == true
+                        val how = selectionHit(e.x, e.y)!!
                         pageIndex = selPage
                         pageMatrix(pageIndex).invert(toPage)
                         tmp[0] = e.x; tmp[1] = e.y; toPage.mapPoints(tmp)
                         dragStartX = tmp[0]; dragStartY = tmp[1]
-                        startDrag(scaling)
+                        startDrag(how)
                         mode
                     }
                     else -> {
@@ -426,7 +483,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 maxPointers = max(maxPointers, e.pointerCount)
                 when (mode) {
                     // A finger that started writing (no pen yet) becomes a pinch; the pen keeps writing.
-                    Mode.WRITE, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
+                    Mode.WRITE, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
                     Mode.PAN, Mode.NONE -> startPinch(e)
                     Mode.PINCH -> startPinch(e)
                     Mode.IGNORE -> {}
@@ -448,7 +505,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     }
                     Mode.PINCH -> if (e.pointerCount >= 2) movePinch(e)
                     Mode.LASSO -> { for (h in 0 until e.historySize) lassoTo(e.getHistoricalX(0, h), e.getHistoricalY(0, h)); lassoTo(e.x, e.y) }
-                    Mode.SEL_MOVE, Mode.SEL_SCALE -> dragTo(e.x, e.y)
+                    Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> dragTo(e.x, e.y)
                     else -> {}
                 }
             }
@@ -462,12 +519,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 when (mode) {
                     Mode.WRITE -> if (e.flags and MotionEvent.FLAG_CANCELED == 0) finishStroke(nb, e) else cancelAction()
                     Mode.ERASE -> {
-                        val left = nb.pages[pageIndex].strokes.toHashSet()
-                        val removed = beforeErase.withIndex().filter { it.value !in left }.map { it.index to it.value }
-                        if (removed.isNotEmpty()) push(Erase(nb.pages[pageIndex], removed))
+                        val page = nb.pages[pageIndex]
+                        if (page.strokes != beforeErase) push(Replace(page, beforeErase, page.strokes.toList()))
                     }
                     Mode.LASSO -> selectInLasso(nb.pages[pageIndex])
-                    Mode.SEL_MOVE, Mode.SEL_SCALE -> endDrag(cancel = false)
+                    Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> endDrag(cancel = false)
                     Mode.PAN -> velocity?.let { v ->
                         v.addMovement(e); v.computeCurrentVelocity(1000)
                         fling(v.xVelocity, v.yVelocity)
@@ -487,12 +543,17 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         return true
     }
 
-    /** null = not on the selection, true = on the scale handle, false = inside (move). */
-    private fun selectionHit(x: Float, y: Float): Boolean? {
+    /** What a touch at (x, y) does to the selection: scale/rotate handle, move (inside), or null (outside). */
+    private fun selectionHit(x: Float, y: Float): Mode? {
         if (sel.isEmpty()) return null
         val r = RectF(selBounds); pageMatrix(selPage).mapRect(r)
-        if (hypot(x - r.right, y - r.bottom) <= HANDLE_DP * resources.displayMetrics.density) return true
-        return if (r.contains(x, y)) false else null
+        val d = resources.displayMetrics.density
+        return when {
+            hypot(x - r.right, y - r.bottom) <= HANDLE_DP * d -> Mode.SEL_SCALE
+            hypot(x - r.centerX(), y - (r.top - ROTATE_DP * d)) <= HANDLE_DP * d -> Mode.SEL_ROTATE
+            r.contains(x, y) -> Mode.SEL_MOVE
+            else -> null
+        }
     }
 
     private fun lassoTo(x: Float, y: Float) {
@@ -582,6 +643,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             val s = page.strokes[i]
             if (s.hits(tmp[0], tmp[1], r)) {
                 page.strokes.removeAt(i)
+                if (partialErase) page.strokes.addAll(i, s.cut(tmp[0], tmp[1], r))
                 hit = true
             }
             i--
@@ -594,10 +656,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         removeCallbacks(holdToShape)
         if (mode == Mode.WRITE) wet.end()
         if (mode == Mode.LASSO) { lassoPath.rewind(); lassoXY.clear(); selPage = -1; invalidate() }
-        if (mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE) endDrag(cancel = true)
+        if (mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE) endDrag(cancel = true)
         if (mode == Mode.ERASE) {
             val page = notebook!!.pages[pageIndex]
-            if (page.strokes.size != beforeErase.size) {
+            if (page.strokes != beforeErase) {
                 page.strokes.clear(); page.strokes.addAll(beforeErase)
                 page.version++
                 invalidate()
