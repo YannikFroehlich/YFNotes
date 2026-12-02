@@ -24,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
 
@@ -46,7 +45,6 @@ class MainActivity : Activity() {
     private var noteView: NoteView? = null
     private var wet: WetInk? = null
     private val autosave = Runnable { open?.let { store.save(it) } }
-    private var toolRow: LinearLayout? = null
     private var undoBtn: ImageButton? = null
     private var redoBtn: ImageButton? = null
     private var titleView: TextView? = null
@@ -76,8 +74,20 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        systemBars()
         val nb = open
         if (nb != null) showEditor(nb, keepView = true) else showLibrary()
+    }
+
+    /** Window and bar colors follow dark mode; the theme only sets them when the window is made (uiMode is handled here). */
+    private fun systemBars() {
+        val bg = getColor(R.color.bg)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bg))
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.decorView.windowInsetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
     }
 
     @Deprecated("Deprecated in Java")
@@ -217,7 +227,7 @@ class MainActivity : Activity() {
     }
 
     private fun openNotebook(id: Long) = store.load(id) { nb -> ui.post {
-        if (nb == null) Toast.makeText(this, "Notizbuch konnte nicht geöffnet werden", Toast.LENGTH_LONG).show()
+        if (nb == null) toast("Notizbuch konnte nicht geöffnet werden")
         else { store.loaded(nb); showEditor(nb) }
     } }
 
@@ -238,7 +248,7 @@ class MainActivity : Activity() {
         for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
         view.onChange = { refreshTools() }
-        view.onNote = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        view.onNote = { note(it) }
         // Lasso actions: a small card at the bottom while something is selected
         val selBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -252,7 +262,7 @@ class MainActivity : Activity() {
             addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
             addView(TextView(context).apply { text = "Farbe: oben antippen"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
         }
-        view.onSelection = { on -> selBar.visibility = if (on) View.VISIBLE else View.GONE }
+        view.onSelection = { on -> selBar.reveal(on) }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -267,8 +277,7 @@ class MainActivity : Activity() {
                 titleView = this
             })
             addView(divider())
-            toolRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            addView(toolRow)
+            addView(LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; buildTools(this) })
             addView(divider())
             undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }.also { addView(it) }
             redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
@@ -291,77 +300,101 @@ class MainActivity : Activity() {
             }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(selBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
+            if (!keepView) {
+                alpha = 0f; scaleX = 0.96f; scaleY = 0.96f
+                animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+            }
         })
         refreshTools()
     }
 
-    /** Tools, colors and sizes; rebuilt on every change (a few views, cheap). */
-    private fun refreshTools() {
+    /** Tools, colors and sizes: built once per editor; each view registers how it shows the current state. */
+    private val refreshers = ArrayList<() -> Unit>()
+    private var toolPill: SlidingPill? = null
+
+    private fun buildTools(row: LinearLayout) {
         val view = noteView ?: return
-        val row = toolRow ?: return
-        row.removeAllViews()
+        refreshers.clear()
+        val pill = SlidingPill(ACCENT, px(12).toFloat()).also { it.attach(row); toolPill = it }
+        var active: View? = null
+        refreshers += { active = null } // first: the tools below set it, the pill moves after them
         // t = pen kind; null with lasso = false is the eraser
-        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false) = iconButton(icon, label) {
-            if (t == null && !lasso && view.eraser) {
-                view.partialErase = !view.partialErase
-                Toast.makeText(this, if (view.partialErase) "Radierer: Bereich" else "Radierer: ganze Striche", Toast.LENGTH_SHORT).show()
+        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false, show: (ImageButton) -> Unit = {}) =
+            iconButton(icon, label) {
+                if (t == null && !lasso && view.eraser) {
+                    view.partialErase = !view.partialErase
+                    note(if (view.partialErase) "Radierer: Bereich" else "Radierer: ganze Striche")
+                }
+                view.lasso = lasso
+                view.eraser = t == null && !lasso
+                if (t != null) view.tool = t
+                if (!lasso) view.clearSelection()
+                if (t == Tool.HIGHLIGHTER && !Ink.isLight(view.color)) view.color = Ink.COLORS[4]
+                refreshTools()
+            }.also { b ->
+                row.addView(b)
+                refreshers += {
+                    val on = when {
+                        lasso -> view.lasso
+                        t == null -> view.eraser
+                        else -> !view.eraser && !view.lasso && view.tool == t
+                    }
+                    if (on) active = b
+                    show(b)
+                }
             }
-            view.lasso = lasso
-            view.eraser = t == null && !lasso
-            if (t != null) view.tool = t
-            if (!lasso) view.clearSelection()
-            if (t == Tool.HIGHLIGHTER && !Ink.isLight(view.color)) view.color = Ink.COLORS[4]
-            refreshTools()
-        }.also { b ->
-            val on = when {
-                lasso -> view.lasso
-                t == null -> view.eraser
-                else -> !view.eraser && !view.lasso && view.tool == t
-            }
-            if (on) b.background = rounded(ACCENT, px(12))
+        tool(R.drawable.ic_feather, "Füller", Tool.PEN)
+        tool(R.drawable.ic_pen, "Kugelschreiber", Tool.BALLPOINT)
+        tool(R.drawable.ic_pencil, "Bleistift", Tool.PENCIL)
+        tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER)
+        val dot = android.graphics.drawable.InsetDrawable( // small dot: area eraser
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, px(29), px(29), px(5), px(5))
+        tool(R.drawable.ic_eraser, "Radierer", null) { b ->
+            b.foreground = if (view.partialErase) dot else null
+            b.tooltipText = if (view.partialErase) "Radierer (Bereich), nochmal tippen: ganze Striche"
+                else "Radierer (ganze Striche), nochmal tippen: Bereich"
         }
-        row.addView(tool(R.drawable.ic_feather, "Füller", Tool.PEN))
-        row.addView(tool(R.drawable.ic_pen, "Kugelschreiber", Tool.BALLPOINT))
-        row.addView(tool(R.drawable.ic_pencil, "Bleistift", Tool.PENCIL))
-        row.addView(tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER))
-        row.addView(tool(R.drawable.ic_eraser, if (view.partialErase) "Radierer (Bereich), nochmal tippen: ganze Striche"
-            else "Radierer (ganze Striche), nochmal tippen: Bereich", null).apply {
-            if (view.partialErase) foreground = android.graphics.drawable.InsetDrawable( // small dot: area eraser
-                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, px(29), px(29), px(5), px(5))
-        })
-        row.addView(tool(R.drawable.ic_lasso, "Lasso", null, lasso = true))
+        tool(R.drawable.ic_lasso, "Lasso", null, lasso = true)
+        refreshers += { pill.moveTo(active) }
         row.addView(divider())
         for (c in Ink.COLORS) row.addView(View(this).apply {
-            val on = !view.eraser && !view.lasso && view.color == c
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(c)
-                setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
-            }
+            val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
+            background = ring
             contentDescription = "Farbe"
+            springy(0.85f)
             setOnClickListener {
                 // With a lasso selection a color recolors it; otherwise it picks the pen color.
                 if (view.hasSelection) view.recolorSelection(c)
                 else { view.color = c; view.eraser = false; view.lasso = false }
                 refreshTools()
             }
+            refreshers += {
+                val on = !view.eraser && !view.lasso && view.color == c
+                ring.setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
+            }
         }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
             marginStart = px(4); marginEnd = px(4)
         })
-        // Sizes stay in place for the highlighter (fixed width), only dimmed: the bar must not jump under the pen.
-        val sized = view.tool != Tool.HIGHLIGHTER || view.eraser || view.lasso
         row.addView(divider())
-        run {
-            for ((i, s) in Ink.WIDTHS.withIndex()) row.addView(FrameLayout(this).apply {
-                val on = sized && view.size == s
+        for ((i, s) in Ink.WIDTHS.withIndex()) row.addView(FrameLayout(this).apply {
+            contentDescription = "Stärke ${i + 1}"
+            addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
+                FrameLayout.LayoutParams(px(6 + 5 * i), px(6 + 5 * i), Gravity.CENTER))
+            springy()
+            setOnClickListener { view.size = s; refreshTools() }
+            refreshers += {
+                // Sizes stay in place for the highlighter (fixed width), only dimmed: the bar must not jump under the pen.
+                val sized = view.tool != Tool.HIGHLIGHTER || view.eraser || view.lasso
                 alpha = if (sized) 1f else 0.3f
                 isEnabled = sized
-                background = if (on) rounded(RAISED, px(12)) else null
-                contentDescription = "Stärke ${i + 1}"
-                addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
-                    FrameLayout.LayoutParams(px(6 + 5 * i), px(6 + 5 * i), Gravity.CENTER))
-                setOnClickListener { view.size = s; refreshTools() }
-            }, LinearLayout.LayoutParams(px(40), px(40)))
-        }
+                background = if (sized && view.size == s) rounded(RAISED, px(12)) else null
+            }
+        }, LinearLayout.LayoutParams(px(40), px(40)))
+    }
+
+    private fun refreshTools() {
+        val view = noteView ?: return
+        refreshers.forEach { it() }
         undoBtn?.alpha = if (view.canUndo) 1f else 0.35f
         redoBtn?.alpha = if (view.canRedo) 1f else 0.35f
     }
@@ -380,7 +413,7 @@ class MainActivity : Activity() {
                 addView(object : View(context) {
                     override fun onDraw(c: android.graphics.Canvas) {
                         c.scale(width / PAGE_W, width / PAGE_W)
-                        view.drawThumb(c, i)
+                        view.drawThumb(c, i, this)
                     }
                 }.apply { background = rounded(Ink.PAPER, px(4), BORDER); clipToOutline = true },
                     LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
@@ -439,7 +472,7 @@ class MainActivity : Activity() {
 
     // ---------------- files: PDF and backup ----------------
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    private fun toast(text: String) = note(text, long = true)
 
     @Suppress("DEPRECATION")
     private fun pick(code: Int, type: String) = startActivityForResult(
@@ -493,6 +526,54 @@ class MainActivity : Activity() {
 
     // ---------------- small pieces ----------------
 
+    private var noteCard: View? = null
+    private val hideNote = Runnable {
+        noteCard?.let { runCatching { windowManager.removeView(it) } }
+        noteCard = null
+    }
+
+    /** A short message as a floating card below the toolbar (window animation like the dialog cards). */
+    private fun note(text: String, long: Boolean = false) {
+        if (isFinishing || isDestroyed) return
+        ui.removeCallbacks(hideNote)
+        // One already showing just takes the new text (quick undos would otherwise flicker in and out).
+        (noteCard as? ViewGroup)?.let {
+            (it.getChildAt(0) as TextView).text = text
+            ui.postDelayed(hideNote, if (long) 3500 else 2000)
+            return
+        }
+        val pad = px(12) // room for the shadow
+        val v = FrameLayout(this).apply {
+            setPadding(pad, pad, pad, pad)
+            addView(TextView(context).apply {
+                this.text = text; textSize = 14f; setTextColor(TEXT); gravity = Gravity.CENTER
+                maxWidth = px(520)
+                background = rounded(SURFACE, px(22), BORDER)
+                elevation = px(6).toFloat()
+                setPadding(px(18), px(11), px(18), px(11))
+            })
+        }
+        windowManager.addView(v, android.view.WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = px(76) - pad // below the toolbar
+            windowAnimations = R.style.YF_CardAnimation
+        })
+        noteCard = v
+        ui.postDelayed(hideNote, if (long) 3500 else 2000)
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacks(hideNote)
+        noteCard?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        noteCard = null
+        super.onDestroy()
+    }
+
     private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color); cornerRadius = radius.toFloat()
         if (stroke != null) setStroke(px(1), stroke)
@@ -507,6 +588,7 @@ class MainActivity : Activity() {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         setPadding(px(9), px(9), px(9), px(9))
         layoutParams = LinearLayout.LayoutParams(px(40), px(40))
+        springy()
         setOnClickListener { click() }
     }
 
@@ -518,6 +600,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
         background = rounded(ACCENT, px(20))
         setPadding(px(14), px(9), px(16), px(9))
+        springy(0.95f)
         setOnClickListener { click() }
     }
 
