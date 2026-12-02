@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.util.Log
@@ -20,9 +21,10 @@ import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.ceil
 
 /** What the library shows of a notebook without loading its strokes. */
-class NotebookInfo(val id: Long, val name: String, val paper: Paper, val modified: Long, val pages: Int, val thumb: File)
+class NotebookInfo(val id: Long, val name: String, val paper: Paper, val modified: Long, val pages: Int, val thumb: File, val canvas: Boolean)
 
 /**
  * Notebooks on disk: `filesDir/notebooks/<id>/` with `notebook.json` (name, paper, page ids, PDF backgrounds),
@@ -46,7 +48,7 @@ class Store(context: Context) {
             val id = d.name.toLongOrNull() ?: return@mapNotNull null
             try {
                 val j = JSONObject(File(d, "notebook.json").readText())
-                NotebookInfo(id, j.getString("name"), paperOf(j), j.optLong("modified"), j.getJSONArray("pages").length(), File(d, "thumb.png"))
+                NotebookInfo(id, j.getString("name"), paperOf(j), j.optLong("modified"), j.getJSONArray("pages").length(), File(d, "thumb.png"), j.optBoolean("canvas"))
             } catch (e: Exception) {
                 Log.w("Store", "notebook $id unreadable: $e")
                 null
@@ -55,9 +57,9 @@ class Store(context: Context) {
         done(out)
     }
 
-    fun create(name: String, paper: Paper): Notebook {
+    fun create(name: String, paper: Paper, canvas: Boolean): Notebook {
         val id = System.currentTimeMillis()
-        val nb = Notebook(id, name, paper, mutableListOf(Page(id)))
+        val nb = Notebook(id, name, paper, mutableListOf(Page(id)), canvas)
         save(nb)
         return nb
     }
@@ -83,7 +85,7 @@ class Store(context: Context) {
                 }
             }
         }
-        return Notebook(id, j.getString("name"), paperOf(j), pages).also { it.modified = j.optLong("modified") }
+        return Notebook(id, j.getString("name"), paperOf(j), pages, j.optBoolean("canvas")).also { it.modified = j.optLong("modified") }
     }
 
     /** Call after load on the UI thread: everything as loaded counts as saved. */
@@ -91,7 +93,7 @@ class Store(context: Context) {
 
     /** What a save writes, taken on the UI thread. Strokes are immutable, list copies are enough. */
     private class Snapshot(
-        val id: Long, val meta: String, val paper: Paper,
+        val id: Long, val meta: String, val paper: Paper, val canvas: Boolean,
         val changed: List<Pair<Long, List<Stroke>>>, val keep: Set<String>,
         val first: Page?, val firstStrokes: List<Stroke>, val firstChanged: Boolean,
     )
@@ -102,13 +104,14 @@ class Store(context: Context) {
         val meta = JSONObject()
             .put("name", nb.name)
             .put("paper", nb.paper.name)
+            .put("canvas", nb.canvas)
             .put("modified", nb.modified)
             .put("pages", JSONArray(nb.pages.map { it.id }))
             .put("pdf", pdf)
             .toString()
         val changed = nb.pages.filter { !onlyChanged || saved[it.id] != it.version }.map { it.id to it.strokes.toList() }
         val first = nb.pages.firstOrNull()
-        return Snapshot(nb.id, meta, nb.paper, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
+        return Snapshot(nb.id, meta, nb.paper, nb.canvas, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
             first, first?.strokes?.toList().orEmpty(), changed.any { it.first == first?.id })
     }
 
@@ -173,13 +176,21 @@ class Store(context: Context) {
     fun exportPdf(nb: Notebook, done: (File?) -> Unit) {
         val pages = nb.pages.map { Triple(it.strokes.toList(), it.pdf, it.pdfPage) }
         val paper = nb.paper
+        val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
         queue.execute {
             val doc = PdfDocument()
             try {
                 val pw = 595; val ph = 842 // A4 in points
-                for ((i, p) in pages.withIndex()) {
+                if (canvas) {
+                    val strokes = pages[0].first
+                    val a = canvasArea(strokes)
+                    val f = minOf(pw / PAGE_W, MAX_PDF_PT / a.width(), MAX_PDF_PT / a.height()) // A4 scale, PDF size limit
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(ceil(a.width() * f).toInt(), ceil(a.height() * f).toInt(), 1).create())
+                    drawCanvasArea(page.canvas, f, a, paper, strokes)
+                    doc.finishPage(page)
+                } else for ((i, p) in pages.withIndex()) {
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, i + 1).create())
                     val c = page.canvas
                     c.scale(pw / PAGE_W, pw / PAGE_W)
@@ -299,10 +310,27 @@ class Store(context: Context) {
 
     private fun paperOf(j: JSONObject) = runCatching { Paper.valueOf(j.optString("paper")) }.getOrDefault(Paper.LINED)
 
+    /** Canvas content in area [a] at f output units per page unit, from (0, 0) of [c]. */
+    private fun drawCanvasArea(c: Canvas, f: Float, a: RectF, paper: Paper, strokes: List<Stroke>) {
+        c.drawColor(Ink.PAPER)
+        c.scale(f, f)
+        c.translate(-a.left, -a.top)
+        ink.drawPattern(c, paper, a.left, a.top, a.right, a.bottom)
+        ink.drawStrokes(c, strokes)
+    }
+
     private fun thumbnail(s: Snapshot): Bitmap {
         val w = 300
         val bmp = Bitmap.createBitmap(w, (w * PAGE_H / PAGE_W).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        if (s.canvas) { // the whole content, centered
+            val a = canvasArea(s.firstStrokes)
+            val f = minOf(w / a.width(), bmp.height / a.height())
+            c.drawColor(Ink.PAPER)
+            c.translate((w - a.width() * f) / 2, (bmp.height - a.height() * f) / 2)
+            drawCanvasArea(c, f, a, s.paper, s.firstStrokes)
+            return bmp
+        }
         c.scale(w / PAGE_W, w / PAGE_W)
         val pdf = s.first?.pdf
         if (pdf != null) {
@@ -314,6 +342,7 @@ class Store(context: Context) {
     }
 
     private companion object {
+        const val MAX_PDF_PT = 14400f // largest PDF page side
         val SAFE_NAME = Regex("[0-9]{1,20}\\.pdf")
         val BACKUP_ENTRY = Regex("[0-9]{1,20}/(notebook\\.json|thumb\\.png|page-[0-9]{1,20}\\.bin|pdf/[0-9]{1,20}\\.pdf)")
     }

@@ -152,7 +152,7 @@ class MainActivity : Activity() {
         })
         addView(TextView(context).apply { text = info.name; setTextColor(TEXT); textSize = 16f; setPadding(px(4), px(8), px(4), 0); maxLines = 1 })
         addView(TextView(context).apply {
-            text = "${info.pages} ${if (info.pages == 1) "Seite" else "Seiten"} · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified))}"
+            text = "${if (info.canvas) "Leinwand" else if (info.pages == 1) "1 Seite" else "${info.pages} Seiten"} · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified))}"
             setTextColor(MUTED); textSize = 13f; setPadding(px(4), 0, px(4), 0)
         })
         setOnClickListener { openNotebook(info.id) }
@@ -169,25 +169,31 @@ class MainActivity : Activity() {
     private fun newNotebook() {
         val name = EditText(this).apply { setText("Notizbuch"); selectAll(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         var paper = Paper.LINED
-        val papers = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12), 0, 0) }
-        fun refresh() { for (i in 0 until papers.childCount) (papers.getChildAt(i) as TextView).let { chip ->
-            val on = chip.tag == paper
-            chip.background = rounded(if (on) ACCENT else RAISED, px(16))
-            chip.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
-        } }
-        for (p in Paper.entries) papers.addView(TextView(this).apply {
-            text = PAPER_NAMES[p]; tag = p; setPadding(px(14), px(8), px(14), px(8)); textSize = 14f
-            setOnClickListener { paper = p; refresh() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
-        refresh()
+        var canvas = false
+        /** One row of choice chips; [picked] tells which label is on. */
+        fun chips(labels: List<String>, picked: () -> Int, pick: (Int) -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12), 0, 0)
+            fun refresh() { for (i in 0 until childCount) (getChildAt(i) as TextView).let { chip ->
+                val on = i == picked()
+                chip.background = rounded(if (on) ACCENT else RAISED, px(16))
+                chip.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
+            } }
+            for ((i, l) in labels.withIndex()) addView(TextView(context).apply {
+                text = l; setPadding(px(14), px(8), px(14), px(8)); textSize = 14f
+                setOnClickListener { pick(i); refresh() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
+            refresh()
+        }
+        val kinds = chips(listOf("Seiten (A4)", "Endlose Leinwand"), { if (canvas) 1 else 0 }) { canvas = it == 1 }
+        val papers = chips(Paper.entries.map { PAPER_NAMES.getValue(it) }, { paper.ordinal }) { paper = Paper.entries[it] }
         AlertDialog.Builder(this)
             .setTitle("Neues Notizbuch")
             .setView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(px(24), px(8), px(24), 0)
-                addView(name); addView(papers)
+                addView(name); addView(kinds); addView(papers)
             })
             .setPositiveButton("Anlegen") { _, _ ->
-                val nb = store.create(name.text.toString().trim().ifEmpty { "Notizbuch" }, paper)
+                val nb = store.create(name.text.toString().trim().ifEmpty { "Notizbuch" }, paper, canvas)
                 store.loaded(nb)
                 showEditor(nb)
             }
@@ -205,7 +211,7 @@ class MainActivity : Activity() {
 
     private fun confirmDelete(info: NotebookInfo) {
         AlertDialog.Builder(this).setTitle("„${info.name}“ löschen?")
-            .setMessage("Alle ${info.pages} Seiten werden endgültig gelöscht.")
+            .setMessage(if (info.canvas) "Die Leinwand und alles darauf wird endgültig gelöscht." else "Alle ${info.pages} Seiten werden endgültig gelöscht.")
             .setPositiveButton("Löschen") { _, _ -> store.delete(info.id) { ui.post { showLibrary() } } }
             .setNegativeButton("Abbrechen", null).show()
     }
@@ -269,8 +275,10 @@ class MainActivity : Activity() {
             addView(divider())
             addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
             addView(iconButton(R.drawable.ic_upload, "Als PDF teilen") { sharePdf(nb) })
-            addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
-            addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
+            if (!nb.canvas) {
+                addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
+                addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
+            }
         }
         setContentView(FrameLayout(this).apply {
             addView(view)

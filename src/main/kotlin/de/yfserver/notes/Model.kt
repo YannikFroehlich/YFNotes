@@ -81,13 +81,20 @@ class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList()) {
     var pdfPage = 0
 }
 
-class Notebook(val id: Long, var name: String, var paper: Paper, val pages: MutableList<Page>) {
+/** [canvas]: endless canvas (one unbounded page) instead of A4 pages; fixed when the notebook is made. */
+class Notebook(val id: Long, var name: String, var paper: Paper, val pages: MutableList<Page>, val canvas: Boolean = false) {
     var modified = System.currentTimeMillis()
 }
 
 const val PAGE_W = 840f  // A4 portrait, 4 units per mm
 const val PAGE_H = 1188f
 const val PAGE_GAP = 32f // between pages in the scroll view
+
+/** Endless canvas: the area worth showing (thumbnail, PDF): the strokes plus the start page, with a margin. */
+fun canvasArea(strokes: List<Stroke>) = android.graphics.RectF(0f, 0f, PAGE_W, PAGE_H).apply {
+    for (s in strokes) union(s.bounds[0], s.bounds[1], s.bounds[2], s.bounds[3])
+    inset(-PAGE_GAP, -PAGE_GAP)
+}
 
 /** Binary page format: magic, version, stroke count, then per stroke tool, color, width, point count, points. */
 object PageFile {

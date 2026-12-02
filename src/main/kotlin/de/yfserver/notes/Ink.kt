@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.core.graphics.ColorUtils
+import kotlin.math.ceil
 
 /**
  * Draws paper and strokes in page coordinates. Shared by the page render nodes, the live stroke (WetInk) and the
@@ -50,6 +51,32 @@ class Ink {
                     while (x < PAGE_W) { c.drawPoint(x, y, linePaint); x += GRID_SPACING }
                     y += GRID_SPACING
                 }
+                linePaint.strokeWidth = 1.2f
+                linePaint.strokeCap = Paint.Cap.BUTT
+            }
+        }
+    }
+
+    /**
+     * Endless canvas: the paper's lines over (l, t, r, b) on a grid anchored at 0, so neighbouring tiles line up.
+     * No fill and no margins (the paper color is drawn once under all tiles).
+     */
+    fun drawPattern(c: Canvas, paper: Paper, l: Float, t: Float, r: Float, b: Float) {
+        val step = if (paper == Paper.LINED) LINE_SPACING else GRID_SPACING
+        val x0 = ceil(l / step) * step
+        val y0 = ceil(t / step) * step
+        when (paper) {
+            Paper.BLANK -> {}
+            Paper.LINED -> { var y = y0; while (y <= b) { c.drawLine(l, y, r, y, linePaint); y += step } }
+            Paper.GRID -> {
+                var x = x0; while (x <= r) { c.drawLine(x, t, x, b, linePaint); x += step }
+                var y = y0; while (y <= b) { c.drawLine(l, y, r, y, linePaint); y += step }
+            }
+            Paper.DOTS -> {
+                linePaint.strokeWidth = 2.4f
+                linePaint.strokeCap = Paint.Cap.ROUND
+                var y = y0
+                while (y <= b) { var x = x0; while (x <= r) { c.drawPoint(x, y, linePaint); x += step }; y += step }
                 linePaint.strokeWidth = 1.2f
                 linePaint.strokeCap = Paint.Cap.BUTT
             }

@@ -19,6 +19,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -35,9 +36,13 @@ private const val HOLD_SLOP_PX = 10f
 private const val HANDLE_DP = 22f            // touch radius of the selection's scale handle
 private const val ROTATE_DP = 36f            // rotate handle: this far above the selection's top edge
 private const val LASSO_INSIDE = 0.6f        // share of a stroke's points inside the lasso to select it
+private const val TILE = 1024f               // endless canvas: tile side in page units
+private const val CANVAS_MIN_ZOOM = 0.25f    // canvas zooms out further than pages (about 15 tiles in view)
+private const val CANVAS_LIMIT = 200_000f    // canvas extent in each direction (50 m), keeps floats precise
 
 /**
- * The notebook in pages mode: A4 pages below each other, scrolled and zoomed with fingers, written on with the pen.
+ * The notebook: A4 pages below each other (or one endless canvas, see drawCanvas), scrolled and zoomed with fingers,
+ * written on with the pen.
  *
  * Coordinates: each page has its own page coordinates (0..PAGE_W, 0..PAGE_H); in the scroll view page i starts at
  * y = i * (PAGE_H + PAGE_GAP). [scale], [scrollX0], [scrollY0] map that to the screen (no rotation).
@@ -51,7 +56,7 @@ private const val LASSO_INSIDE = 0.6f        // share of a stroke's points insid
 @SuppressLint("ViewConstructor")
 class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var notebook: Notebook? = null
-        set(v) { field = v; nodes.clear(); undo.clear(); redo.clear(); fitWidth(); invalidate(); onChange() }
+        set(v) { field = v; nodes.clear(); tiles.clear(); undo.clear(); redo.clear(); fitWidth(); invalidate(); onChange() }
 
     var tool = Tool.PEN
     var eraser = false
@@ -173,7 +178,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     // ---- layout ----
-    private fun pageTop(i: Int) = i * (PAGE_H + PAGE_GAP)
+    private val endless get() = notebook?.canvas == true
+    private fun pageTop(i: Int) = if (endless) 0f else i * (PAGE_H + PAGE_GAP)
     private fun fitScale() = if (width > 0) width * 0.92f / PAGE_W else 1f
     private fun contentHeight() = (notebook?.pages?.size ?: 1) * (PAGE_H + PAGE_GAP) - PAGE_GAP
 
@@ -198,6 +204,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun clampScroll() {
+        if (endless) {
+            scrollX0 = scrollX0.coerceIn(width - CANVAS_LIMIT * scale, CANVAS_LIMIT * scale)
+            scrollY0 = scrollY0.coerceIn(height - CANVAS_LIMIT * scale, CANVAS_LIMIT * scale)
+            return
+        }
         val cw = PAGE_W * scale
         val ch = contentHeight() * scale
         val pad = PAGE_GAP * scale
@@ -215,6 +226,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(context.getColor(R.color.bg))
         val nb = notebook ?: return
+        if (nb.canvas) { drawCanvas(canvas, nb); return }
         for ((i, page) in nb.pages.withIndex()) {
             val top = scrollY0 + pageTop(i) * scale
             if (top > height || top + PAGE_H * scale < 0) continue
@@ -276,7 +288,61 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     /** Paper changed for the whole notebook. */
-    fun paperChanged() { nodes.clear(); invalidate() }
+    fun paperChanged() { nodes.clear(); tiles.clear(); invalidate() }
+
+    // ---- endless canvas ----
+    // Square tiles of TILE page units, each a render node of the strokes touching it, clipped to the tile: every
+    // pixel comes from one tile, so a stroke over a border looks whole and highlighters stay under the ink. After
+    // a change a tile records again only if its own stroke list changed. Tiles out of view are dropped.
+    private class Tile(val node: RenderNode, var version: Int, var strokes: List<Stroke>)
+    private val tiles = HashMap<Long, Tile>()
+
+    private fun drawCanvas(canvas: Canvas, nb: Notebook) {
+        val page = nb.pages[0]
+        canvas.drawColor(Ink.PAPER)
+        val l = -scrollX0 / scale; val t = -scrollY0 / scale
+        val seen = HashSet<Long>()
+        canvas.save()
+        canvas.translate(scrollX0, scrollY0)
+        canvas.scale(scale, scale)
+        for (ty in floor(t / TILE).toInt()..floor((t + height / scale) / TILE).toInt())
+            for (tx in floor(l / TILE).toInt()..floor((l + width / scale) / TILE).toInt()) {
+                val key = (tx.toLong() shl 32) or (ty.toLong() and 0xFFFFFFFFL)
+                seen += key
+                canvas.save()
+                canvas.translate(tx * TILE, ty * TILE)
+                if (canvas.isHardwareAccelerated) canvas.drawRenderNode(tile(key, tx, ty, page, nb.paper))
+                else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), nb.paper) }
+                canvas.restore()
+            }
+        if (selPage == 0) drawSelection(canvas)
+        canvas.restore()
+        if (tiles.size > 64) tiles.keys.retainAll(seen)
+    }
+
+    private fun tileStrokes(tx: Int, ty: Int, page: Page): List<Stroke> {
+        val l = tx * TILE; val t = ty * TILE
+        return page.strokes.filter { it.bounds[0] <= l + TILE && it.bounds[2] >= l && it.bounds[1] <= t + TILE && it.bounds[3] >= t }
+    }
+
+    private fun recordTile(c: Canvas, tx: Int, ty: Int, strokes: List<Stroke>, paper: Paper) {
+        val l = tx * TILE; val t = ty * TILE
+        c.translate(-l, -t)
+        ink.drawPattern(c, paper, l, t, l + TILE, t + TILE)
+        ink.drawStrokes(c, strokes)
+    }
+
+    private fun tile(key: Long, tx: Int, ty: Int, page: Page, paper: Paper): RenderNode {
+        val cached = tiles[key]
+        if (cached != null && cached.version == page.version) return cached.node
+        val strokes = tileStrokes(tx, ty, page)
+        if (cached != null && cached.strokes == strokes) { cached.version = page.version; return cached.node } // same objects
+        val node = cached?.node ?: RenderNode("tile").apply { setPosition(0, 0, TILE.toInt(), TILE.toInt()); clipToBounds = true }
+        recordTile(node.beginRecording(), tx, ty, strokes, paper)
+        node.endRecording()
+        tiles[key] = Tile(node, page.version, strokes)
+        return node
+    }
 
     // ---- lasso selection ----
     // The selected strokes stay in the page; while they are dragged they are taken out of it and drawn here with
@@ -577,7 +643,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         postDelayed(holdToShape, SHAPE_HOLD_MS)
         lastP = if (pen) e.pressure else FINGER_PRESSURE
         val w = if (tool == Tool.HIGHLIGHTER) Ink.HIGHLIGHTER_WIDTH else size
-        wet.begin(tool, color, w, pageMatrix(pageIndex))
+        wet.begin(tool, color, w, pageMatrix(pageIndex), bounded = !endless)
         addPoint(e.x, e.y, lastP)
         wet.add(pts, 1)
     }
@@ -683,7 +749,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val cy = (e.getY(0) + e.getY(1)) / 2
         if (abs(d - pinchDist) > 2f || hypot(cx - pinchX, cy - pinchY) > 2f) moved = true
         val fit = fitScale()
-        val newScale = (scale * d / max(pinchDist, 1f)).coerceIn(fit * MIN_ZOOM, fit * MAX_ZOOM)
+        val newScale = (scale * d / max(pinchDist, 1f)).coerceIn(fit * (if (endless) CANVAS_MIN_ZOOM else MIN_ZOOM), fit * MAX_ZOOM)
         val f = newScale / scale
         // Zoom around the old center, then follow the center's movement
         scrollX0 = pinchX - (pinchX - scrollX0) * f + (cx - pinchX)
@@ -695,6 +761,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun fling(vx: Float, vy: Float) {
+        if (endless) {
+            val lim = (CANVAS_LIMIT * scale).toInt()
+            scroller.fling(scrollX0.toInt(), scrollY0.toInt(), vx.toInt(), vy.toInt(), width - lim, lim, height - lim, lim)
+            postInvalidateOnAnimation()
+            return
+        }
         val cw = PAGE_W * scale; val ch = contentHeight() * scale; val pad = PAGE_GAP * scale
         scroller.fling(scrollX0.toInt(), scrollY0.toInt(), vx.toInt(), vy.toInt(),
             min(width - cw - pad, pad).toInt(), max(width - cw - pad, pad).toInt(),
