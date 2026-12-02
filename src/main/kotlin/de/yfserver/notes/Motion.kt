@@ -1,13 +1,16 @@
 package de.yfserver.notes
 
+import android.animation.LayoutTransition
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.StateListAnimator
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
@@ -27,7 +30,86 @@ import kotlin.math.sqrt
 object Motion {
     const val ENTER_MS = 420L // the spring's settling time; most of the way is done in the first third
     const val EXIT_MS = 140L
+    const val FADE_MS = 200L
     val EXIT = PathInterpolator(0.4f, 0f, 1f, 1f)
+    val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    // Children of a container fade and grow in or shrink away, and siblings slide smoothly to their new places.
+    fun smoothLayout() = LayoutTransition().apply {
+        enableTransitionType(LayoutTransition.CHANGING)
+        setDuration(300)
+        for (t in listOf(
+            LayoutTransition.APPEARING, LayoutTransition.DISAPPEARING, LayoutTransition.CHANGE_APPEARING,
+            LayoutTransition.CHANGE_DISAPPEARING, LayoutTransition.CHANGING,
+        )) {
+            setStartDelay(t, 0)
+            setInterpolator(t, EASE)
+        }
+        setStartDelay(LayoutTransition.APPEARING, 100)
+        setStartDelay(LayoutTransition.CHANGE_DISAPPEARING, 80)
+        setAnimator(LayoutTransition.APPEARING, ObjectAnimator.ofPropertyValuesHolder(
+            null as Any?,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.5f, 1f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.5f, 1f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f),
+        ))
+        setAnimator(LayoutTransition.DISAPPEARING, ObjectAnimator.ofPropertyValuesHolder(
+            null as Any?,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.5f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.5f),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f),
+        ))
+    }
+}
+
+// A notebook thumbnail flying from its library card to page 0 in the editor (an overlay drawable, f = 0..1 and beyond
+// for the spring), ported from YFPaint's Flyer.
+class Flyer(private val bmp: Bitmap, private val card: RectF, private val radius: Float, private val target: RectF) : Drawable() {
+    var f = 0f
+        set(v) {
+            field = v
+            invalidateSelf()
+        }
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val start = RectF()
+    private val img = RectF()
+    private val clip = RectF()
+    private val path = Path()
+
+    init {
+        val s = minOf(card.width() / bmp.width, card.height() / bmp.height)
+        start.set(
+            card.centerX() - bmp.width * s / 2, card.centerY() - bmp.height * s / 2,
+            card.centerX() + bmp.width * s / 2, card.centerY() + bmp.height * s / 2,
+        )
+    }
+
+    private fun blend(a: RectF, b: RectF, out: RectF) = out.set(
+        a.left + (b.left - a.left) * f, a.top + (b.top - a.top) * f,
+        a.right + (b.right - a.right) * f, a.bottom + (b.bottom - a.bottom) * f,
+    )
+
+    override fun draw(canvas: Canvas) {
+        blend(start, target, img)
+        blend(card, target, clip)
+        val r = radius * (1 - f).coerceIn(0f, 1f)
+        path.reset()
+        path.addRoundRect(clip, r, r, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(path)
+        canvas.drawBitmap(bmp, null, img, paint)
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 // A damped spring from 0 to 1 as an interpolator, settled (within 0.1 %) at t = 1, so the animator's duration is
@@ -46,7 +128,7 @@ fun View.springy(scale: Float = 0.92f) {
         this, PropertyValuesHolder.ofFloat(View.SCALE_X, s), PropertyValuesHolder.ofFloat(View.SCALE_Y, s),
     ).apply { duration = ms; interpolator = i }
     stateListAnimator = StateListAnimator().apply {
-        addState(intArrayOf(android.R.attr.state_pressed), to(scale, 90, Motion.EXIT))
+        addState(intArrayOf(android.R.attr.state_pressed), to(scale, 90, Motion.EASE))
         addState(intArrayOf(), to(1f, Motion.ENTER_MS, Spring()))
     }
 }

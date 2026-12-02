@@ -1,11 +1,17 @@
 package de.yfserver.notes
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import androidx.core.content.FileProvider
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -144,16 +150,27 @@ class MainActivity : Activity() {
         })
         store.list { list -> ui.post {
             if (open != null) return@post
+            grid.layoutTransition = null
             grid.removeAllViews()
             empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
-            for (info in list) grid.addView(notebookCard(info), GridLayout.LayoutParams().apply { width = col })
+            for ((k, info) in list.withIndex()) {
+                val card = notebookCard(info).apply {
+                    alpha = 0f
+                    translationY = 24 * dp
+                    animate().alpha(1f).translationY(0f).setStartDelay(50L + 35L * minOf(k, 8))
+                        .setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+                }
+                grid.addView(card, GridLayout.LayoutParams().apply { width = col })
+            }
+            grid.post { grid.layoutTransition = Motion.smoothLayout() }
         } }
     }
 
     private fun notebookCard(info: NotebookInfo): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(px(8), px(8), px(8), px(8))
+        springy(0.96f)
         val thumb = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = rounded(Ink.PAPER, px(10), BORDER)
@@ -169,7 +186,7 @@ class MainActivity : Activity() {
             text = "${if (info.canvas) "Leinwand" else if (info.pages == 1) "1 Seite" else "${info.pages} Seiten"} · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified))}"
             setTextColor(MUTED); textSize = 13f; setPadding(px(4), 0, px(4), 0)
         })
-        setOnClickListener { openNotebook(info.id) }
+        setOnClickListener { flyOpen(info, thumb) }
         setOnLongClickListener { v ->
             PopupMenu(context, v).apply {
                 menu.add("Umbenennen").setOnMenuItemClickListener { rename(info); true }
@@ -230,10 +247,85 @@ class MainActivity : Activity() {
             .setNegativeButton("Abbrechen", null).show()
     }
 
-    private fun openNotebook(id: Long) = store.load(id) { nb -> ui.post {
-        if (nb == null) toast("Notizbuch konnte nicht geöffnet werden")
-        else { store.loaded(nb); showEditor(nb) }
+    private fun openNotebook(id: Long, animateEditor: Boolean = true, onReady: () -> Unit = {}) = store.load(id) { nb -> ui.post {
+        if (nb == null) {
+            toast("Notizbuch konnte nicht geöffnet werden")
+            onReady()
+        } else {
+            store.loaded(nb)
+            showEditor(nb, animateEditor = animateEditor)
+            onReady()
+        }
     } }
+
+    /** Opens a notebook with YFPaint's hero fly-zoom transition: the thumbnail flies from its card to page 0. */
+    private fun flyOpen(info: NotebookInfo, image: ImageView) {
+        val bmp = (image.drawable as? BitmapDrawable)?.bitmap
+        val content = findViewById<View>(android.R.id.content)
+        if (bmp == null || !ValueAnimator.areAnimatorsEnabled() || content == null || content.width == 0) {
+            openNotebook(info.id)
+            return
+        }
+        val decor = window.decorView
+        val origin = IntArray(2).also { decor.getLocationOnScreen(it) }
+        val card = IntArray(2).also { image.getLocationOnScreen(it) }.let {
+            RectF(0f, 0f, image.width.toFloat(), image.height.toFloat()).apply {
+                offset((it[0] - origin[0]).toFloat(), (it[1] - origin[1]).toFloat())
+            }
+        }
+        // Compute where page 0 lands in NoteView.fitWidth()
+        val cPos = IntArray(2).also { content.getLocationOnScreen(it) }
+        val s = content.width * 0.92f / PAGE_W
+        val pw = PAGE_W * s
+        val ph = PAGE_H * s
+        val left = (content.width - pw) / 2f + (cPos[0] - origin[0])
+        val top = PAGE_GAP * s + (cPos[1] - origin[1])
+        val target = RectF(left, top, left + pw, top + ph)
+
+        val backdrop = ColorDrawable(getColor(R.color.bg)).apply { setBounds(0, 0, decor.width, decor.height) }
+        val flyer = Flyer(bmp, card, px(10).toFloat(), target).apply { setBounds(0, 0, decor.width, decor.height) }
+        decor.overlay.add(backdrop)
+        decor.overlay.add(flyer)
+
+        var landed = false
+        var loaded = false
+        fun finish() {
+            if (!landed || !loaded) return
+            ValueAnimator.ofInt(255, 0).apply {
+                duration = Motion.FADE_MS
+                addUpdateListener { flyer.alpha = it.animatedValue as Int }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: Animator) {
+                        decor.overlay.remove(flyer)
+                        decor.overlay.remove(backdrop)
+                    }
+                })
+                start()
+            }
+        }
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = Motion.ENTER_MS + 80
+            interpolator = Spring()
+            addUpdateListener { flyer.f = it.animatedValue as Float }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) {
+                    landed = true
+                    finish()
+                }
+            })
+            start()
+        }
+        ValueAnimator.ofInt(255, 0).apply {
+            duration = 300
+            interpolator = Motion.EASE
+            addUpdateListener { backdrop.alpha = it.animatedValue as Int }
+            start()
+        }
+        openNotebook(info.id, animateEditor = false) {
+            loaded = true
+            finish()
+        }
+    }
 
     private fun closeEditor() {
         ui.removeCallbacks(autosave)
@@ -244,7 +336,7 @@ class MainActivity : Activity() {
 
     // ---------------- editor ----------------
 
-    private fun showEditor(nb: Notebook, keepView: Boolean = false) {
+    private fun showEditor(nb: Notebook, keepView: Boolean = false, animateEditor: Boolean = true) {
         open = nb
         val w = if (keepView) wet!! else WetInk(this)
         val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.imgFile = { name -> store.imgFile(nb.id, name) }; it.notebook = nb }
@@ -339,20 +431,25 @@ class MainActivity : Activity() {
                 addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
             }
         }
+        val barScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(px(12), px(12), px(12), px(12))
+            addView(bar)
+        }
         setContentView(FrameLayout(this).apply {
             addView(view)
             addView(w.view)
-            addView(HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                clipToPadding = false
-                setPadding(px(12), px(12), px(12), px(12))
-                addView(bar)
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(barScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(selBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
-            if (!keepView) {
+            if (!keepView && animateEditor) {
                 alpha = 0f; scaleX = 0.96f; scaleY = 0.96f
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+            } else if (!keepView) {
+                barScroll.alpha = 0f
+                barScroll.translationY = -28 * dp
+                barScroll.animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
             }
         })
         refreshTools()
