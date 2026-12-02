@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private var undoBtn: ImageButton? = null
     private var redoBtn: ImageButton? = null
     private var titleView: TextView? = null
+    private var lastCardRect: RectF? = null
 
     private val dp get() = resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
@@ -172,10 +173,9 @@ class MainActivity : Activity() {
         setPadding(px(8), px(8), px(8), px(8))
         springy(0.96f)
         val thumb = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = ImageView.ScaleType.CENTER_CROP
             background = rounded(Ink.PAPER, px(10), BORDER)
             clipToOutline = true
-            adjustViewBounds = true
             BitmapFactory.decodeFile(info.thumb.path)?.let { setImageBitmap(it) }
         }
         addView(thumb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -273,6 +273,7 @@ class MainActivity : Activity() {
                 offset((it[0] - origin[0]).toFloat(), (it[1] - origin[1]).toFloat())
             }
         }
+        lastCardRect = RectF(card)
         // Compute where page 0 lands in NoteView.fitWidth()
         val cPos = IntArray(2).also { content.getLocationOnScreen(it) }
         val s = content.width * 0.92f / PAGE_W
@@ -329,9 +330,58 @@ class MainActivity : Activity() {
 
     private fun closeEditor() {
         ui.removeCallbacks(autosave)
-        open?.let { store.save(it) }
+        val closing = open
+        val view = noteView
+        closing?.let { store.save(it) }
         open = null; noteView = null; wet = null
-        showLibrary()
+
+        val decor = window.decorView
+        val content = findViewById<View>(android.R.id.content)
+        val snap = if (view != null && content != null && content.width > 0 && content.height > 0 && ValueAnimator.areAnimatorsEnabled()) {
+            runCatching {
+                android.graphics.Bitmap.createBitmap(content.width, content.height, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                    content.draw(android.graphics.Canvas(bmp))
+                }
+            }.getOrNull()
+        } else null
+
+        if (snap != null && content != null) {
+            val origin = IntArray(2).also { decor.getLocationOnScreen(it) }
+            val cPos = IntArray(2).also { content.getLocationOnScreen(it) }
+            val startRect = RectF(
+                (cPos[0] - origin[0]).toFloat(),
+                (cPos[1] - origin[1]).toFloat(),
+                (cPos[0] - origin[0] + content.width).toFloat(),
+                (cPos[1] - origin[1] + content.height).toFloat(),
+            )
+            val endRect = lastCardRect?.let { RectF(it) } ?: RectF(startRect).apply {
+                inset(startRect.width() * 0.06f, startRect.height() * 0.06f)
+            }
+            val flyer = Flyer(snap, endRect, px(12).toFloat(), startRect).apply {
+                setBounds(0, 0, decor.width, decor.height)
+                f = 1f
+            }
+            decor.overlay.add(flyer)
+            showLibrary()
+            ValueAnimator.ofFloat(1f, 0f).apply {
+                duration = Motion.EXIT_MS + 120
+                interpolator = Motion.EASE
+                addUpdateListener {
+                    val t = it.animatedValue as Float
+                    flyer.f = t
+                    flyer.alpha = (255 * (t * 1.25f).coerceIn(0f, 1f)).toInt()
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: Animator) {
+                        decor.overlay.remove(flyer)
+                        snap.recycle()
+                    }
+                })
+                start()
+            }
+        } else {
+            showLibrary()
+        }
     }
 
     // ---------------- editor ----------------

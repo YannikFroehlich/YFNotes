@@ -71,13 +71,14 @@ class Flyer(private val bmp: Bitmap, private val card: RectF, private val radius
             invalidateSelf()
         }
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val paperPaint = Paint().apply { color = Ink.PAPER }
     private val start = RectF()
     private val img = RectF()
     private val clip = RectF()
     private val path = Path()
 
     init {
-        val s = minOf(card.width() / bmp.width, card.height() / bmp.height)
+        val s = maxOf(card.width() / bmp.width, card.height() / bmp.height)
         start.set(
             card.centerX() - bmp.width * s / 2, card.centerY() - bmp.height * s / 2,
             card.centerX() + bmp.width * s / 2, card.centerY() + bmp.height * s / 2,
@@ -97,12 +98,14 @@ class Flyer(private val bmp: Bitmap, private val card: RectF, private val radius
         path.addRoundRect(clip, r, r, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(path)
+        canvas.drawRect(clip, paperPaint)
         canvas.drawBitmap(bmp, null, img, paint)
         canvas.restore()
     }
 
     override fun setAlpha(alpha: Int) {
         paint.alpha = alpha
+        paperPaint.alpha = alpha
         invalidateSelf()
     }
 
