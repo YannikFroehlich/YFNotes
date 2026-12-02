@@ -76,10 +76,12 @@ Notizen werden als **Vektor-Striche** gespeichert, nicht als Pixel wie in YFPain
 
 **Phase 0 – Grundlagen**
 - [x] Logo festlegen (`design/logo.svg`)
-- [ ] Logo als Vektor-Icon umsetzen
-- [ ] Gradle-Gerüst, Theme, leere Activity, Icon
-- [ ] GitHub-Repo, Signaturschlüssel, Secrets, Release-Workflow (erstes `latest`-Release)
-- [ ] Eintrag im YFAppstore
+- [x] Logo als Vektor-Icon umsetzen
+- [x] Gradle-Gerüst, Theme, leere Activity, Icon
+- [x] GitHub-Repo, Signaturschlüssel, Secrets, Release-Workflow (erstes `latest`-Release)
+- [x] Eintrag im YFAppstore
+
+Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.android/yfnotes-release.jks` (SHA-256 `D7:8C:0D:2D:…:49:DB`), YFNotes 0.1.1 im YFAppstore (Kategorie Büro).
 
 **Phase 1 – Schreiben (erste nutzbare Version)**
 - [ ] Datenmodell, Speichern/Laden, Autosave
