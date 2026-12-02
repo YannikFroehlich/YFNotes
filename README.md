@@ -15,6 +15,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
 - **Endlose Leinwand:** eine Fläche ohne Rand, in alle Richtungen scrollen, weiter herauszoomen als bei Seiten. Als PDF geteilt wird eine Seite, so groß wie das Geschriebene.
 - **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
+- **Sync mit yfsrv1:** „…“ → „Sync einrichten“, Adresse des Sync-Dienstes eintragen (Standard `http://192.168.178.175:8097`). Danach gleicht die App beim Öffnen der Bibliothek ab (höchstens alle 30 s, über „Sync …“ sofort). Nur im Heimnetz oder über das FritzBox-VPN erreichbar. Geänderte Notizbücher werden hoch- oder heruntergeladen; wurde eines auf zwei Geräten geändert, bleibt die eigene Version und die andere kommt als „(Konflikt)“-Kopie dazu. Gelöschte Notizbücher landen auf dem Server im Papierkorb (`data/trash/`).
 - **Sichern:** „…“ → „Alle sichern (ZIP)“ speichert alle Notizbücher in eine Datei. „Wiederherstellen (ZIP)“ holt sie zurück; vorhandene Notizbücher werden nie überschrieben.
 - Gespeichert wird automatisch kurz nach jeder Änderung und beim Verlassen.
 - Hell und dunkel folgen der Systemeinstellung. Die Seiten bleiben immer hell wie Papier.
@@ -25,7 +26,9 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - Der Bleistift hat noch keine Körnung und reagiert nicht auf Neigung.
 - Keine Bewegungsvorhersage beim Schreiben; ob die Latenz reicht, zeigt der Test auf dem Tablet.
 - Die Art (Seiten oder Leinwand) wird beim Anlegen festgelegt und lässt sich nicht umstellen. PDFs lassen sich nur als Seiten-Notizbuch importieren.
-- Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“.
+- Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“ oder Sync einrichten.
+- Sync gleicht ganze Notizbücher ab, nicht einzelne Striche: Wird dasselbe Notizbuch auf zwei Geräten geändert, entsteht eine Konflikt-Kopie statt einer Zusammenführung. Das gerade offene Notizbuch wird erst beim nächsten Sync abgeglichen.
+- Der Sync-Dienst hat keinen Login: Jedes Gerät im Heimnetz kann die Notizen lesen und schreiben.
 - PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
 - Große PDFs (getestet mit 300 Seiten im Emulator): Beim schnellen Scrollen erscheinen die PDF-Seiten mit kurzer Verzögerung. Auf dem Tablet noch nicht gemessen.
 
