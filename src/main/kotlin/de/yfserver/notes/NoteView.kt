@@ -26,7 +26,7 @@ import kotlin.math.min
 
 private const val PRESSURE_SMOOTHING = 0.4f // share of the previous pressure; calibrate on the tablet
 private const val FINGER_PRESSURE = 0.6f
-private const val ERASER_RADIUS_PX = 14f    // on screen
+private const val ERASER_RADIUS_DP = 14f      // on screen (dp)
 private const val TAP_MS = 250L
 private const val TAP_SLOP_PX = 24f
 private const val MAX_ZOOM = 6f              // relative to "page fits the width"
@@ -303,8 +303,22 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         }
         if (nodes.size > 8) nodes.keys.retainAll(seenPages)
         seenPages.clear()
+        drawEraserCursor(canvas)
     }
     private val seenPages = HashSet<Long>()
+    private var eraserX = -1f
+    private var eraserY = -1f
+    private val eraserCursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0x9929B6F6.toInt()
+    }
+
+    private fun drawEraserCursor(c: Canvas) {
+        if (mode != Mode.ERASE || eraserX < 0f) return
+        val r = ERASER_RADIUS_DP * resources.displayMetrics.density
+        eraserCursorPaint.strokeWidth = 2f * resources.displayMetrics.density
+        c.drawCircle(eraserX, eraserY, r, eraserCursorPaint)
+    }
 
     private fun node(page: Page, paper: Paper): RenderNode {
         val cached = nodes[page.id]
@@ -487,6 +501,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (selPage == 0) drawSelection(canvas)
         drawItemFrames(canvas, page)
         canvas.restore()
+        drawEraserCursor(canvas)
         if (tiles.size > 64) tiles.keys.retainAll(seen)
     }
 
@@ -759,6 +774,24 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private var velocity: VelocityTracker? = null
     private val scroller = OverScroller(context)
 
+    private var hoverButtonTime = 0L
+
+    private fun isStylusEraseButton(e: MotionEvent): Boolean {
+        val mask = MotionEvent.BUTTON_STYLUS_PRIMARY or
+            MotionEvent.BUTTON_STYLUS_SECONDARY or
+            MotionEvent.BUTTON_SECONDARY or
+            MotionEvent.BUTTON_TERTIARY
+        return e.buttonState and mask != 0
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (isPen(e, 0)) {
+            stylusSeen = true
+            hoverButtonTime = if (isStylusEraseButton(e) || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) e.eventTime else 0L
+        }
+        return super.onHoverEvent(e)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val nb = notebook ?: return false
@@ -772,8 +805,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 maxPointers = 1; downTime = e.eventTime; downX = e.x; downY = e.y; moved = false; pinched = false
                 lastX = e.x; lastY = e.y
                 val writes = pen || !stylusSeen
-                val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER ||
-                    (pen && e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY) != 0)
+                val hoverErase = pen && hoverButtonTime > 0L && (e.eventTime - hoverButtonTime) <= 250L
+                val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER || (pen && (isStylusEraseButton(e) || hoverErase))
+                hoverButtonTime = 0L
                 mode = when {
                     !writes -> Mode.PAN.also { velocity = VelocityTracker.obtain().apply { addMovement(e) } }
                     selectionHit(e.x, e.y) != null -> {
@@ -826,7 +860,16 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (hypot(e.x - downX, e.y - downY) > TAP_SLOP_PX) moved = true
                 when (mode) {
-                    Mode.WRITE -> moveStroke(e)
+                    Mode.WRITE -> {
+                        if (isPen(e, 0) && (e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER || isStylusEraseButton(e))) {
+                            // S Pen button pressed right after touch-down: switch cleanly from writing to erasing.
+                            removeCallbacks(holdToShape)
+                            wet.end()
+                            mode = Mode.ERASE
+                            beforeErase = nb.pages[pageIndex].strokes.toList()
+                            eraseAt(nb, e.x, e.y)
+                        } else moveStroke(e)
+                    }
                     Mode.ERASE -> {
                         for (h in 0 until e.historySize) eraseAt(nb, e.getHistoricalX(0, h), e.getHistoricalY(0, h))
                         eraseAt(nb, e.x, e.y)
@@ -877,9 +920,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     onNote(if (maxPointers == 2) "Rückgängig" else "Wiederholt")
                 }
                 velocity?.recycle(); velocity = null
+                if (eraserX >= 0f) { eraserX = -1f; eraserY = -1f; invalidate() }
                 mode = Mode.NONE
             }
-            MotionEvent.ACTION_CANCEL -> { cancelAction(); mode = Mode.NONE }
+            MotionEvent.ACTION_CANCEL -> { cancelAction(); eraserX = -1f; eraserY = -1f; mode = Mode.NONE }
         }
         return true
     }
@@ -993,10 +1037,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun eraseAt(nb: Notebook, x: Float, y: Float) {
+        eraserX = x; eraserY = y
         tmp[0] = x; tmp[1] = y
         toPage.mapPoints(tmp)
         val page = nb.pages[pageIndex]
-        val r = ERASER_RADIUS_PX / scale
+        val r = ERASER_RADIUS_DP * resources.displayMetrics.density / scale
         var hit = false
         var i = page.strokes.size - 1
         while (i >= 0) {
@@ -1008,7 +1053,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             }
             i--
         }
-        if (hit) { page.version++; invalidate() }
+        if (hit) page.version++
+        invalidate()
     }
 
     /** Drops the running stroke or erase (palm, second finger). */
