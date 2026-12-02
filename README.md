@@ -10,6 +10,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Bleistift (Druck macht ihn dunkler), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
 - **Formen:** Stift am Ende eines Strichs kurz liegen lassen: aus einer krakeligen Linie, einem Kreis oder Rechteck wird eine saubere Form.
 - **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.
+- **Text und Bilder:** Werkzeug „T“ wählen und auf die Seite tippen: getippter Text in der Stiftfarbe, Größe nach der gewählten Stärke. Mit „T“ aktiv lassen sich Texte und Bilder verschieben (ziehen) und am blauen Punkt vergrößern; Antippen bearbeitet einen Text oder entfernt ein Bild. Das Bild-Symbol fügt ein Bild aus der Galerie oder den Dateien ein (verkleinert auf höchstens 2048 Pixel). Handschrift liegt immer über Text und Bildern.
 - **Radierer:** löscht ganze Striche. Den aktiven Radierer nochmal antippen: radiert nur den Bereich unter dem Stift (kleiner Punkt am Symbol); nochmal antippen: wieder ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
 - **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen.
 - **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
@@ -28,6 +29,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - Die Art (Seiten oder Leinwand) wird beim Anlegen festgelegt und lässt sich nicht umstellen. PDFs lassen sich nur als Seiten-Notizbuch importieren.
 - Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“ oder Sync einrichten.
 - Sync gleicht ganze Notizbücher ab, nicht einzelne Striche: Wird dasselbe Notizbuch auf zwei Geräten geändert, entsteht eine Konflikt-Kopie statt einer Zusammenführung. Das gerade offene Notizbuch wird erst beim nächsten Sync abgeglichen.
+- Text und Bilder lassen sich nicht mit dem Lasso auswählen und nicht drehen; der Radierer löscht sie nicht (dafür antippen).
 - Der Sync-Dienst hat keinen Login: Jedes Gerät im Heimnetz kann die Notizen lesen und schreiben.
 - PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
 - Große PDFs (getestet mit 300 Seiten im Emulator): Beim schnellen Scrollen erscheinen die PDF-Seiten mit kurzer Verzögerung. Auf dem Tablet noch nicht gemessen.

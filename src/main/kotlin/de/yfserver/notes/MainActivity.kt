@@ -29,6 +29,8 @@ import java.util.Date
 
 private const val AUTOSAVE_DELAY_MS = 800L
 private const val PICK_PDF = 1
+private const val PICK_IMAGE = 4
+private val TEXT_SIZES = floatArrayOf(18f, 26f, 40f) // page units (4.5, 6.5, 10 mm), by pen size
 private const val BACKUP_TO = 2
 private const val RESTORE_FROM = 3
 private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert", Paper.GRID to "Kariert", Paper.DOTS to "Gepunktet")
@@ -245,7 +247,7 @@ class MainActivity : Activity() {
     private fun showEditor(nb: Notebook, keepView: Boolean = false) {
         open = nb
         val w = if (keepView) wet!! else WetInk(this)
-        val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.notebook = nb }
+        val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.imgFile = { name -> store.imgFile(nb.id, name) }; it.notebook = nb }
         wet = w; noteView = view
         for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
@@ -265,6 +267,7 @@ class MainActivity : Activity() {
             addView(TextView(context).apply { text = "Farbe: oben antippen"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
         }
         view.onSelection = { on -> selBar.reveal(on) }
+        view.onItemTap = { page, item, x, y -> editItem(nb, page, item, x, y) }
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -285,6 +288,7 @@ class MainActivity : Activity() {
             redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
             addView(divider())
             addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
+            addView(iconButton(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") })
             addView(iconButton(R.drawable.ic_upload, "Als PDF teilen") { sharePdf(nb) })
             if (!nb.canvas) {
                 addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
@@ -321,15 +325,17 @@ class MainActivity : Activity() {
         var active: View? = null
         refreshers += { active = null } // first: the tools below set it, the pill moves after them
         // t = pen kind; null with lasso = false is the eraser
-        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false, show: (ImageButton) -> Unit = {}) =
+        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false, text: Boolean = false, show: (ImageButton) -> Unit = {}) =
             iconButton(icon, label) {
-                if (t == null && !lasso && view.eraser) {
+                if (t == null && !lasso && !text && view.eraser) {
                     view.partialErase = !view.partialErase
                     note(if (view.partialErase) "Radierer: Bereich" else "Radierer: ganze Striche")
                 }
                 view.lasso = lasso
-                view.eraser = t == null && !lasso
+                view.textTool = text
+                view.eraser = t == null && !lasso && !text
                 if (t != null) view.tool = t
+                view.invalidate() // item frames show with the text tool
                 if (!lasso) view.clearSelection()
                 if (t == Tool.HIGHLIGHTER && !Ink.isLight(view.color)) view.color = Ink.COLORS[4]
                 refreshTools()
@@ -338,8 +344,9 @@ class MainActivity : Activity() {
                 refreshers += {
                     val on = when {
                         lasso -> view.lasso
+                        text -> view.textTool
                         t == null -> view.eraser
-                        else -> !view.eraser && !view.lasso && view.tool == t
+                        else -> !view.eraser && !view.lasso && !view.textTool && view.tool == t
                     }
                     if (on) active = b
                     show(b)
@@ -357,6 +364,7 @@ class MainActivity : Activity() {
                 else "Radierer (ganze Striche), nochmal tippen: Bereich"
         }
         tool(R.drawable.ic_lasso, "Lasso", null, lasso = true)
+        tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe", null, text = true)
         refreshers += { pill.moveTo(active) }
         row.addView(divider())
         for (c in Ink.COLORS) row.addView(View(this).apply {
@@ -367,7 +375,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 // With a lasso selection a color recolors it; otherwise it picks the pen color.
                 if (view.hasSelection) view.recolorSelection(c)
-                else { view.color = c; view.eraser = false; view.lasso = false }
+                else { view.color = c; view.eraser = false; view.lasso = false; view.textTool = false; view.invalidate() }
                 refreshTools()
             }
             refreshers += {
@@ -492,6 +500,38 @@ class MainActivity : Activity() {
         } }
     }
 
+    /** Text tool tapped: new text on free space, edit or delete an existing text, delete a picture. */
+    private fun editItem(nb: Notebook, page: Int, item: Item?, x: Float, y: Float) {
+        val view = noteView ?: return
+        if (item is ImageItem) {
+            AlertDialog.Builder(this).setTitle("Bild entfernen?")
+                .setPositiveButton("Entfernen") { _, _ -> view.putItem(page, item, null) }
+                .setNegativeButton("Abbrechen", null).show()
+            return
+        }
+        val old = item as TextItem?
+        val field = EditText(this).apply {
+            setText(old?.text ?: ""); setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 3; maxLines = 8
+            filters = arrayOf(android.text.InputFilter.LengthFilter(5000))
+        }
+        val d = AlertDialog.Builder(this).setTitle(if (old == null) "Text" else "Text bearbeiten")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(field) })
+            .setPositiveButton("OK") { _, _ ->
+                val t = field.text.toString().trimEnd()
+                if (t.isEmpty()) { if (old != null) view.putItem(page, old, null); return@setPositiveButton }
+                val size = TEXT_SIZES[Ink.WIDTHS.indexOfFirst { it == view.size }.coerceAtLeast(0)]
+                val width = if (nb.canvas) 640f else (PAGE_W - x - 40f).coerceAtLeast(160f)
+                view.putItem(page, old, old?.let { TextItem(it.x, it.y, it.width, it.size, it.color, t) }
+                    ?: TextItem(x, y - size / 2, width, size, view.color, t))
+            }
+            .setNegativeButton("Abbrechen", null)
+        if (old != null) d.setNeutralButton("Löschen") { _, _ -> view.putItem(page, old, null) }
+        d.show().window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        field.requestFocus()
+    }
+
     private fun syncSettings() {
         val field = EditText(this).apply {
             setText(syncUrl.ifEmpty { "http://192.168.178.175:8097" }); inputType = InputType.TYPE_TEXT_VARIATION_URI
@@ -528,6 +568,12 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         when (requestCode) {
+            PICK_IMAGE -> {
+                val nb = open ?: return
+                store.importImage(contentResolver, uri, nb.id) { name, w, h, error -> ui.post {
+                    if (name == null) toast("Bild nicht lesbar: $error") else noteView?.addImage(name, w, h)
+                } }
+            }
             PICK_PDF -> {
                 toast("PDF wird importiert …")
                 // The picker's display name ("Arbeitsblatt.pdf"), not the URI's id ("document:1000000018")

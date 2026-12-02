@@ -72,8 +72,32 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArr
     }
 }
 
-/** A page: its strokes in drawing order. The list is only changed on the UI thread. */
-class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList()) {
+/** Typed text or a picture on a page, drawn under the ink. Immutable like strokes: an edit replaces the item. */
+sealed class Item {
+    abstract val bounds: android.graphics.RectF
+    /** Moved by (dx, dy) and grown by f around its top left corner. */
+    abstract fun moved(dx: Float, dy: Float, f: Float): Item
+}
+
+/** Text from the keyboard, top left at (x, y), wrapped at [width], [size] = text size in page units. */
+class TextItem(val x: Float, val y: Float, val width: Float, val size: Float, val color: Int, val text: String) : Item() {
+    val layout: android.text.StaticLayout by lazy {
+        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@TextItem.color; textSize = size }
+        android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width.toInt())).build()
+    }
+    override val bounds get() = android.graphics.RectF(x, y, x + width, y + layout.height)
+    override fun moved(dx: Float, dy: Float, f: Float) = TextItem(x + dx, y + dy, width * f, size * f, color, text)
+}
+
+/** A picture (notebook's img/ folder) stretched over left..bottom (its own aspect, kept when it is resized). */
+class ImageItem(val left: Float, val top: Float, val right: Float, val bottom: Float, val file: String) : Item() {
+    override val bounds get() = android.graphics.RectF(left, top, right, bottom)
+    override fun moved(dx: Float, dy: Float, f: Float) =
+        ImageItem(left + dx, top + dy, left + dx + (right - left) * f, top + dy + (bottom - top) * f, file)
+}
+
+/** A page: its items and strokes in drawing order. The lists are only changed on the UI thread. */
+class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val items: MutableList<Item> = ArrayList()) {
     /** Bumped on every change, so caches (render node, thumbnail) know they are stale. */
     var version = 0
     /** Background from an imported PDF: file name in the notebook's pdf/ folder and page index, or null. */
@@ -91,18 +115,27 @@ const val PAGE_H = 1188f
 const val PAGE_GAP = 32f // between pages in the scroll view
 
 /** Endless canvas: the area worth showing (thumbnail, PDF): the strokes plus the start page, with a margin. */
-fun canvasArea(strokes: List<Stroke>) = android.graphics.RectF(0f, 0f, PAGE_W, PAGE_H).apply {
+fun canvasArea(strokes: List<Stroke>, items: List<Item> = emptyList()) = android.graphics.RectF(0f, 0f, PAGE_W, PAGE_H).apply {
     for (s in strokes) union(s.bounds[0], s.bounds[1], s.bounds[2], s.bounds[3])
+    for (i in items) union(i.bounds)
     inset(-PAGE_GAP, -PAGE_GAP)
 }
 
-/** Binary page format: magic, version, stroke count, then per stroke tool, color, width, point count, points. */
+/**
+ * Binary page format: magic, version, stroke count, then per stroke tool, color, width, point count, points.
+ * Version 2 adds the items after the strokes: count, then per item a type byte (0 text: x, y, width, size, color,
+ * text; 1 image: left, top, right, bottom, file name).
+ */
+class PageData(val strokes: MutableList<Stroke>, val items: MutableList<Item>)
+
 object PageFile {
     private const val MAGIC = 0x59464E50 // "YFNP"
-    private const val VERSION = 1
+    private const val VERSION = 2
+    private const val MAX_ITEMS = 10_000
+    val IMAGE_NAME = Regex("[0-9]{1,20}\\.jpg")
     private const val MAX_POINTS = 1_000_000 // per stroke; a file claiming more is broken
 
-    fun write(out: DataOutputStream, strokes: List<Stroke>) {
+    fun write(out: DataOutputStream, strokes: List<Stroke>, items: List<Item>) {
         out.writeInt(MAGIC)
         out.writeInt(VERSION)
         out.writeInt(strokes.size)
@@ -113,10 +146,23 @@ object PageFile {
             out.writeInt(s.count)
             for (v in s.pts) out.writeFloat(v)
         }
+        out.writeInt(items.size)
+        for (i in items) when (i) {
+            is TextItem -> {
+                out.writeByte(0)
+                out.writeFloat(i.x); out.writeFloat(i.y); out.writeFloat(i.width); out.writeFloat(i.size)
+                out.writeInt(i.color); out.writeUTF(i.text)
+            }
+            is ImageItem -> {
+                out.writeByte(1)
+                out.writeFloat(i.left); out.writeFloat(i.top); out.writeFloat(i.right); out.writeFloat(i.bottom)
+                out.writeUTF(i.file)
+            }
+        }
     }
 
     /** Treats the file as untrusted: checks magic, version and sizes before allocating. */
-    fun read(inp: DataInputStream): MutableList<Stroke> {
+    fun read(inp: DataInputStream): PageData {
         if (inp.readInt() != MAGIC) throw IOException("not a YFNotes page")
         val version = inp.readInt()
         if (version > VERSION) throw IOException("page from a newer YFNotes ($version)")
@@ -133,6 +179,22 @@ object PageFile {
             val pts = FloatArray(count * 3) { inp.readFloat() }
             out.add(Stroke(tool, color, width, pts))
         }
-        return out
+        val items = ArrayList<Item>()
+        if (version >= 2) {
+            val m = inp.readInt()
+            if (m < 0 || m > MAX_ITEMS) throw IOException("bad item count $m")
+            repeat(m) {
+                when (inp.readUnsignedByte()) {
+                    0 -> items += TextItem(inp.readFloat(), inp.readFloat(), inp.readFloat(), inp.readFloat(), inp.readInt(), inp.readUTF())
+                    1 -> {
+                        val l = inp.readFloat(); val t = inp.readFloat(); val r = inp.readFloat(); val b = inp.readFloat()
+                        val file = inp.readUTF()
+                        if (IMAGE_NAME.matches(file)) items += ImageItem(l, t, r, b, file) // a backup may carry anything
+                    }
+                    else -> throw IOException("bad item type")
+                }
+            }
+        }
+        return PageData(out, items)
     }
 }
