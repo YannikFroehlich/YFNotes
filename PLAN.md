@@ -14,7 +14,7 @@ Stand: 02.12.2026. Entschieden: Seiten **und** endlose Leinwand (pro Notizbuch w
 | Sprache | Kotlin, minSdk 30, targetSdk 36, ein Modul ohne `app/`-Ordner (wie YFPaint) |
 | UI | Views im Code, kein Compose, kein AppCompat. Schwebende Karten wie YFPaint, hell und dunkel (Graphit) |
 | Farbe | Himmelblau `#29B6F6` (Logo, Akzent, Store-Farbe). Neben Gelb (YFPaint) eindeutig, im Store noch frei |
-| Bibliotheken | `androidx.graphics:graphics-core` (Low-Latency-Schreiben), `androidx.input:input-motionprediction`, `androidx.ink` (Striche, Pinsel, Geometrie für Radierer und Lasso). PDF über die Plattform (`PdfRenderer`, `PdfDocument`) |
+| Bibliotheken | `androidx.graphics:graphics-core` (Low-Latency-Schreiben). Striche, Radierer und Rendering selbst (Phase 1, wenig Code); `androidx.ink` und Bewegungsvorhersage nur, falls nötig. PDF über die Plattform (`PdfRenderer`, `PdfDocument`) |
 | Test | Emulator `yftab13` (Android 13, Tablet, mit Play Store; Stift über `adb shell input stylus …`), echtes Gefühl nur auf dem Tablet |
 
 ## 2. Logo
@@ -84,12 +84,12 @@ Notizen werden als **Vektor-Striche** gespeichert, nicht als Pixel wie in YFPain
 Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.android/yfnotes-release.jks` (SHA-256 `D7:8C:0D:2D:…:49:DB`), YFNotes 0.1.1 im YFAppstore (Kategorie Büro).
 
 **Phase 1 – Schreiben (erste nutzbare Version)**
-- [ ] Datenmodell, Speichern/Laden, Autosave
-- [ ] Bibliothek mit Notizbüchern
-- [ ] Seiten-Modus (A4, Papiervorlagen), Scrollen/Zoomen
-- [ ] Low-Latency-Schreiben mit Füller, Kugelschreiber, Textmarker; Farben, Breiten
-- [ ] Radierer (ganze Striche), S-Pen-Taste, Handballen-Erkennung
-- [ ] Rückgängig/Wiederholen inkl. Fingertipps
+- [x] Datenmodell, Speichern/Laden, Autosave
+- [x] Bibliothek mit Notizbüchern
+- [x] Seiten-Modus (A4, Papiervorlagen), Scrollen/Zoomen
+- [x] Low-Latency-Schreiben mit Füller, Kugelschreiber, Textmarker; Farben, Breiten
+- [x] Radierer (ganze Striche), S-Pen-Taste, Handballen-Erkennung
+- [x] Rückgängig/Wiederholen inkl. Fingertipps
 
 **Phase 2 – v1 vollständig**
 - [ ] Endlose Leinwand (Kacheln)
