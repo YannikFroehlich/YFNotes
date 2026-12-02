@@ -1,35 +1,359 @@
 package de.yfserver.notes
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import java.text.DateFormat
+import java.util.Date
 
-/** Phase 0: only the logo and the name. The library and the editor come in phase 1 (PLAN.md). */
+private const val AUTOSAVE_DELAY_MS = 800L
+private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert", Paper.GRID to "Kariert", Paper.DOTS to "Gepunktet")
+
+/**
+ * Two screens in one activity, built in code like YFPaint: the library (grid of notebooks) and the editor
+ * (NoteView with the low-latency overlay and a floating toolbar). Colors are read at build time through getColor,
+ * so a dark mode switch (uiMode in configChanges) just rebuilds the current screen.
+ */
 class MainActivity : Activity() {
+    private lateinit var store: Store
+    private val ui = Handler(Looper.getMainLooper())
+    private var open: Notebook? = null
+    private var noteView: NoteView? = null
+    private var wet: WetInk? = null
+    private val autosave = Runnable { open?.let { store.save(it) } }
+    private var toolRow: LinearLayout? = null
+    private var undoBtn: ImageButton? = null
+    private var redoBtn: ImageButton? = null
+    private var titleView: TextView? = null
+
+    private val dp get() = resources.displayMetrics.density
+    private fun px(v: Int) = (v * dp).toInt()
+    private val SURFACE get() = getColor(R.color.surface)
+    private val TEXT get() = getColor(R.color.text)
+    private val MUTED get() = getColor(R.color.muted)
+    private val ACCENT get() = getColor(R.color.accent)
+    private val BORDER get() = getColor(R.color.border)
+    private val RAISED get() = getColor(R.color.raised)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val dp = resources.displayMetrics.density
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(ImageView(context).apply { setImageResource(R.drawable.logo) },
-                LinearLayout.LayoutParams((96 * dp).toInt(), (96 * dp).toInt()))
+        store = Store(this)
+        showLibrary()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ui.removeCallbacks(autosave)
+        open?.let { store.save(it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nb = open
+        if (nb != null) showEditor(nb, keepView = true) else showLibrary()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (open != null) closeEditor() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    // ---------------- library ----------------
+
+    private fun showLibrary() {
+        val grid = GridLayout(this).apply {
+            columnCount = maxOf(2, (resources.configuration.screenWidthDp - 48) / 220)
+            useDefaultMargins = false
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(24), px(24), px(24), px(8))
+            addView(ImageView(context).apply { setImageResource(R.drawable.logo) }, LinearLayout.LayoutParams(px(36), px(36)))
             addView(TextView(context).apply {
-                text = "YFNotes"
-                textSize = 28f
-                gravity = Gravity.CENTER
-                setTextColor(getColor(R.color.text))
-                setPadding(0, (16 * dp).toInt(), 0, 0)
-            })
-            addView(TextView(context).apply {
-                text = "Kommt bald: Notizbücher mit dem S Pen."
-                textSize = 16f
-                gravity = Gravity.CENTER
-                setTextColor(getColor(R.color.muted))
+                text = "YFNotes"; textSize = 24f; setTextColor(TEXT); setPadding(px(12), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(pill("Neues Notizbuch", R.drawable.ic_plus) { newNotebook() })
+        }
+        val empty = TextView(this).apply {
+            text = "Noch keine Notizbücher. Oben rechts eins anlegen."
+            setTextColor(MUTED); textSize = 16f; setPadding(px(24), px(24), px(24), px(24)); visibility = View.GONE
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(getColor(R.color.bg))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(header)
+                addView(empty)
+                addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(px(16), 0, px(16), px(24))
+                })
             })
         })
+        store.list { list -> ui.post {
+            if (open != null) return@post
+            grid.removeAllViews()
+            empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
+            for (info in list) grid.addView(notebookCard(info), GridLayout.LayoutParams().apply { width = col })
+        } }
+    }
+
+    private fun notebookCard(info: NotebookInfo): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(px(8), px(8), px(8), px(8))
+        val thumb = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = rounded(Ink.PAPER, px(10), BORDER)
+            clipToOutline = true
+            adjustViewBounds = true
+            BitmapFactory.decodeFile(info.thumb.path)?.let { setImageBitmap(it) }
+        }
+        addView(thumb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            height = ((resources.displayMetrics.widthPixels / 3) * PAGE_H / PAGE_W).toInt().coerceAtMost(px(300))
+        })
+        addView(TextView(context).apply { text = info.name; setTextColor(TEXT); textSize = 16f; setPadding(px(4), px(8), px(4), 0); maxLines = 1 })
+        addView(TextView(context).apply {
+            text = "${info.pages} ${if (info.pages == 1) "Seite" else "Seiten"} · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified))}"
+            setTextColor(MUTED); textSize = 13f; setPadding(px(4), 0, px(4), 0)
+        })
+        setOnClickListener { openNotebook(info.id) }
+        setOnLongClickListener { v ->
+            PopupMenu(context, v).apply {
+                menu.add("Umbenennen").setOnMenuItemClickListener { rename(info); true }
+                menu.add("Löschen").setOnMenuItemClickListener { confirmDelete(info); true }
+                show()
+            }
+            true
+        }
+    }
+
+    private fun newNotebook() {
+        val name = EditText(this).apply { setText("Notizbuch"); selectAll(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        var paper = Paper.LINED
+        val papers = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12), 0, 0) }
+        fun refresh() { for (i in 0 until papers.childCount) (papers.getChildAt(i) as TextView).let { chip ->
+            val on = chip.tag == paper
+            chip.background = rounded(if (on) ACCENT else RAISED, px(16))
+            chip.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
+        } }
+        for (p in Paper.entries) papers.addView(TextView(this).apply {
+            text = PAPER_NAMES[p]; tag = p; setPadding(px(14), px(8), px(14), px(8)); textSize = 14f
+            setOnClickListener { paper = p; refresh() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
+        refresh()
+        AlertDialog.Builder(this)
+            .setTitle("Neues Notizbuch")
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(px(24), px(8), px(24), 0)
+                addView(name); addView(papers)
+            })
+            .setPositiveButton("Anlegen") { _, _ ->
+                val nb = store.create(name.text.toString().trim().ifEmpty { "Notizbuch" }, paper)
+                store.loaded(nb)
+                showEditor(nb)
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun rename(info: NotebookInfo) {
+        val name = EditText(this).apply { setText(info.name); selectAll() }
+        AlertDialog.Builder(this).setTitle("Umbenennen")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(name) })
+            .setPositiveButton("OK") { _, _ -> store.rename(info.id, name.text.toString().trim().ifEmpty { info.name }) { ui.post { showLibrary() } } }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun confirmDelete(info: NotebookInfo) {
+        AlertDialog.Builder(this).setTitle("„${info.name}“ löschen?")
+            .setMessage("Alle ${info.pages} Seiten werden endgültig gelöscht.")
+            .setPositiveButton("Löschen") { _, _ -> store.delete(info.id) { ui.post { showLibrary() } } }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun openNotebook(id: Long) = store.load(id) { nb -> ui.post {
+        if (nb == null) Toast.makeText(this, "Notizbuch konnte nicht geöffnet werden", Toast.LENGTH_LONG).show()
+        else { store.loaded(nb); showEditor(nb) }
+    } }
+
+    private fun closeEditor() {
+        ui.removeCallbacks(autosave)
+        open?.let { store.save(it) }
+        open = null; noteView = null; wet = null
+        showLibrary()
+    }
+
+    // ---------------- editor ----------------
+
+    private fun showEditor(nb: Notebook, keepView: Boolean = false) {
+        open = nb
+        val w = if (keepView) wet!! else WetInk(this)
+        val view = if (keepView) noteView!! else NoteView(this, w).also { it.notebook = nb }
+        wet = w; noteView = view
+        for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
+        view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
+        view.onChange = { refreshTools() }
+        view.onNote = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(SURFACE, px(18), BORDER)
+            elevation = px(4).toFloat()
+            setPadding(px(6), px(6), px(10), px(6))
+            addView(iconButton(R.drawable.logo, "Bibliothek", tint = false) { closeEditor() })
+            addView(TextView(context).apply {
+                text = nb.name; setTextColor(TEXT); textSize = 16f; setPadding(px(6), 0, px(12), 0); maxLines = 1
+                setOnClickListener { renameOpen(nb) }
+                titleView = this
+            })
+            addView(divider())
+            toolRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            addView(toolRow)
+            addView(divider())
+            undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }.also { addView(it) }
+            redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
+            addView(divider())
+            addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
+            addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(view)
+            addView(w.view)
+            addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+                setPadding(px(12), px(12), px(12), px(12))
+                addView(bar)
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        })
+        refreshTools()
+    }
+
+    /** Tools, colors and sizes; rebuilt on every change (a few views, cheap). */
+    private fun refreshTools() {
+        val view = noteView ?: return
+        val row = toolRow ?: return
+        row.removeAllViews()
+        fun tool(icon: Int, label: String, t: Tool?) = iconButton(icon, label) {
+            if (t == null) view.eraser = true else { view.eraser = false; view.tool = t }
+            if (t == Tool.HIGHLIGHTER && !Ink.isLight(view.color)) view.color = Ink.COLORS[4]
+            refreshTools()
+        }.also { b -> if ((t == null && view.eraser) || (t != null && !view.eraser && view.tool == t)) b.background = rounded(ACCENT, px(12)) }
+        row.addView(tool(R.drawable.ic_feather, "Füller", Tool.PEN))
+        row.addView(tool(R.drawable.ic_pencil, "Kugelschreiber", Tool.BALLPOINT))
+        row.addView(tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER))
+        row.addView(tool(R.drawable.ic_eraser, "Radierer", null))
+        row.addView(divider())
+        for (c in Ink.COLORS) row.addView(View(this).apply {
+            val on = !view.eraser && view.color == c
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(c)
+                setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
+            }
+            contentDescription = "Farbe"
+            setOnClickListener { view.color = c; view.eraser = false; refreshTools() }
+        }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
+            marginStart = px(4); marginEnd = px(4)
+        })
+        // Sizes stay in place for the highlighter (fixed width), only dimmed: the bar must not jump under the pen.
+        val sized = view.tool != Tool.HIGHLIGHTER || view.eraser
+        row.addView(divider())
+        run {
+            for ((i, s) in Ink.WIDTHS.withIndex()) row.addView(FrameLayout(this).apply {
+                val on = sized && view.size == s
+                alpha = if (sized) 1f else 0.3f
+                isEnabled = sized
+                background = if (on) rounded(RAISED, px(12)) else null
+                contentDescription = "Stärke ${i + 1}"
+                addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
+                    FrameLayout.LayoutParams(px(6 + 5 * i), px(6 + 5 * i), Gravity.CENTER))
+                setOnClickListener { view.size = s; refreshTools() }
+            }, LinearLayout.LayoutParams(px(40), px(40)))
+        }
+        undoBtn?.alpha = if (view.canUndo) 1f else 0.35f
+        redoBtn?.alpha = if (view.canRedo) 1f else 0.35f
+    }
+
+    private fun choosePaper(nb: Notebook) {
+        val all = Paper.entries
+        AlertDialog.Builder(this).setTitle("Papier")
+            .setSingleChoiceItems(all.map { PAPER_NAMES[it] }.toTypedArray(), all.indexOf(nb.paper)) { d, i ->
+                nb.paper = all[i]
+                nb.pages.forEach { it.version++ } // all pages (and the thumbnail) are written again
+                nb.modified = System.currentTimeMillis()
+                noteView?.paperChanged()
+                store.save(nb)
+                d.dismiss()
+            }.show()
+    }
+
+    private fun renameOpen(nb: Notebook) {
+        val name = EditText(this).apply { setText(nb.name); selectAll() }
+        AlertDialog.Builder(this).setTitle("Umbenennen")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(name) })
+            .setPositiveButton("OK") { _, _ ->
+                nb.name = name.text.toString().trim().ifEmpty { nb.name }
+                titleView?.text = nb.name
+                store.save(nb)
+            }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    // ---------------- small pieces ----------------
+
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color); cornerRadius = radius.toFloat()
+        if (stroke != null) setStroke(px(1), stroke)
+    }
+
+    private fun iconButton(icon: Int, label: String, tint: Boolean = true, click: () -> Unit) = ImageButton(this).apply {
+        setImageResource(icon)
+        if (tint) imageTintList = ColorStateList.valueOf(getColor(R.color.icon))
+        background = null
+        contentDescription = label
+        tooltipText = label
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(px(9), px(9), px(9), px(9))
+        layoutParams = LinearLayout.LayoutParams(px(40), px(40))
+        setOnClickListener { click() }
+    }
+
+    private fun pill(label: String, icon: Int, click: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 15f; setTextColor(getColor(R.color.on_accent))
+        setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+        compoundDrawableTintList = ColorStateList.valueOf(getColor(R.color.on_accent))
+        compoundDrawablePadding = px(6)
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(ACCENT, px(20))
+        setPadding(px(14), px(9), px(16), px(9))
+        setOnClickListener { click() }
+    }
+
+    private fun divider() = View(this).apply {
+        setBackgroundColor(BORDER)
+        layoutParams = LinearLayout.LayoutParams(px(1), px(24)).apply { marginStart = px(6); marginEnd = px(6) }
     }
 }

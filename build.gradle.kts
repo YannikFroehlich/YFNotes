@@ -48,3 +48,8 @@ android {
         release { signingConfig = yf }
     }
 }
+
+dependencies {
+    // Front-buffered rendering (LowLatencyCanvasView) for the stroke in progress, as in YFPaint.
+    implementation("androidx.graphics:graphics-core:1.0.4")
+}
