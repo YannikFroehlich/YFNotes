@@ -92,5 +92,10 @@ object Shapes {
         check(recognize(circle, 40) != null)
         val zigzag = FloatArray(3 * 20) { j -> when (j % 3) { 0 -> j / 3 * 10f; 1 -> if (j / 3 % 2 == 0) 0f else 60f; else -> 0.5f } }
         check(recognize(zigzag, 20) == null)
+        // Area eraser: rubbing the middle of a line leaves two pieces; a long segment through the circle is cut too
+        val line = Stroke(Tool.PEN, 0, 2f, FloatArray(3 * 21) { j -> when (j % 3) { 0 -> j / 3 * 10f; 1 -> 0f; else -> 0.5f } })
+        check(line.cut(100f, 0f, 15f).map { it.count } == listOf(9, 9))
+        val long = Stroke(Tool.PEN, 0, 2f, floatArrayOf(0f, 0f, .5f, 100f, 0f, .5f, 200f, 0f, .5f))
+        check(long.cut(50f, 0f, 5f).map { it.count } == listOf(2))
     }
 }

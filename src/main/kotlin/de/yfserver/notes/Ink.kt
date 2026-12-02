@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.core.graphics.ColorUtils
 
 /**
  * Draws paper and strokes in page coordinates. Shared by the page render nodes, the live stroke (WetInk) and the
@@ -83,9 +84,15 @@ class Ink {
         }
         seg.color = color
         for (i in from until to) {
-            val w = if (tool == Tool.PEN) penWidth(width, pts[3 * i + 2]) else width
+            val w = when (tool) {
+                Tool.PEN -> penWidth(width, pts[3 * i + 2])
+                Tool.PENCIL -> width * PENCIL_WIDTH
+                else -> width
+            }
+            // Pencil: pressure sets how dark the graphite is (opaque, so overlapping joints don't add up)
+            if (tool == Tool.PENCIL) seg.color = pencilColor(color, pts[3 * i + 2])
             if (i == 0) {
-                dot.color = color
+                dot.color = seg.color
                 c.drawCircle(pts[0], pts[1], w / 2, dot)
                 continue
             }
@@ -104,6 +111,10 @@ class Ink {
 
     /** Pressure 0..1 to the width of a pen stroke. */
     fun penWidth(base: Float, p: Float) = base * (0.35f + 0.65f * p.coerceIn(0f, 1f))
+
+    const val PENCIL_WIDTH = 0.75f
+    /** Pencil color at pressure p: from 70 % paper white (light touch) to the full color (hard press). */
+    fun pencilColor(color: Int, p: Float) = ColorUtils.blendARGB(PAPER, color, 0.3f + 0.7f * p.coerceIn(0f, 1f))
 
     /** Default colors: black, blue, red, green, yellow, orange. */
     val COLORS = intArrayOf(0xFF1C1C1F.toInt(), 0xFF1E5BD8.toInt(), 0xFFD32F2F.toInt(), 0xFF2E7D32.toInt(), 0xFFFFD600.toInt(), 0xFFFF6D00.toInt())

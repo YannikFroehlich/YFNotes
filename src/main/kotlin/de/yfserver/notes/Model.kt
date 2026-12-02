@@ -5,7 +5,7 @@ import java.io.DataOutputStream
 import java.io.IOException
 
 /** Pen kinds. The ordinal is stored in the page files: only append. */
-enum class Tool { PEN, BALLPOINT, HIGHLIGHTER }
+enum class Tool { PEN, BALLPOINT, HIGHLIGHTER, PENCIL }
 
 /** Page backgrounds. The name is stored in notebook.json. */
 enum class Paper { BLANK, LINED, GRID, DOTS }
@@ -36,6 +36,29 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArr
             if (segDist2(x, y, pts[3 * i - 3], pts[3 * i - 2], pts[3 * i], pts[3 * i + 1]) <= reach * reach) return true
         }
         return false
+    }
+
+    /**
+     * The pieces left when a circle of radius r around (x, y) is rubbed out: points inside it go, and the line is
+     * also cut where a segment passes through the circle between two points outside it. Single leftover points are
+     * dropped (crumbs). Only call when [hits] is true.
+     */
+    fun cut(x: Float, y: Float, r: Float): List<Stroke> {
+        val reach = r + width / 2
+        val out = ArrayList<Stroke>()
+        var start = -1 // first point of the running piece
+        fun close(end: Int) { // piece = points [start, end)
+            if (start >= 0 && end - start >= 2) out += Stroke(tool, color, width, pts.copyOfRange(3 * start, 3 * end))
+            start = -1
+        }
+        for (i in 0 until count) {
+            val px = pts[3 * i]; val py = pts[3 * i + 1]
+            if (dist2(x, y, px, py) <= reach * reach) { close(i); continue }
+            if (start >= 0 && segDist2(x, y, pts[3 * i - 3], pts[3 * i - 2], px, py) <= reach * reach) close(i)
+            if (start < 0) start = i
+        }
+        close(count)
+        return out
     }
 
     companion object {
