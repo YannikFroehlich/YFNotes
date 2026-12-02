@@ -2,6 +2,7 @@ package de.yfserver.notes
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Path
@@ -9,10 +10,13 @@ import android.graphics.RectF
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RenderNode
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.widget.OverScroller
+import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -57,6 +61,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onChange: () -> Unit = {}  // undo/redo state or tool changed
     var onEdit: () -> Unit = {}    // the notebook changed (autosave)
     var onNote: (String) -> Unit = {}
+    /** Where a page's PDF background lives (set by the activity: the notebook's pdf/ folder). */
+    var pdfFile: (String) -> File = { File(it) }
 
     private var scale = 1f
     private var scrollX0 = 0f // screen x of page x = 0
@@ -168,7 +174,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             canvas.scale(scale, scale)
             canvas.drawRect(-1f / scale, 2f / scale, PAGE_W + 1f / scale, PAGE_H + 3f / scale, shadow)
             if (canvas.isHardwareAccelerated) canvas.drawRenderNode(node(page, nb.paper))
-            else { ink.drawPaper(canvas, nb.paper); ink.drawStrokes(canvas, page.strokes) }
+            else drawPage(canvas, page, nb.paper)
             if (i == selPage) drawSelection(canvas)
             canvas.restore()
         }
@@ -179,11 +185,45 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (cached != null && cached.second == page.version) return cached.first
         val node = cached?.first ?: RenderNode("page").apply { setPosition(0, 0, PAGE_W.toInt(), PAGE_H.toInt()); clipToBounds = true }
         val c = node.beginRecording()
-        ink.drawPaper(c, paper)
-        ink.drawStrokes(c, page.strokes)
+        drawPage(c, page, paper)
         node.endRecording()
         nodes[page.id] = node to page.version
         return node
+    }
+
+    private fun drawPage(c: Canvas, page: Page, paper: Paper) {
+        if (page.pdf != null) {
+            ink.drawPaper(c, Paper.BLANK)
+            background(page)?.let { Pdf.draw(c, it) }
+        } else ink.drawPaper(c, paper)
+        ink.drawStrokes(c, page.strokes)
+    }
+
+    // PDF backgrounds: rendered on a background thread at a fixed resolution and kept in a memory cache; a page
+    // records again once its background is there.
+    // ponytail: one fixed resolution (Pdf.RENDER_W), soft beyond ~2x zoom; render per zoom level if that bothers.
+    private val pdfCache = object : LruCache<String, Bitmap>(96 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val pdfPool = Executors.newSingleThreadExecutor()
+    private val pdfPending = HashSet<String>()
+
+    private fun background(page: Page): Bitmap? {
+        val name = page.pdf ?: return null
+        val key = "$name#${page.pdfPage}"
+        pdfCache.get(key)?.let { return it }
+        if (pdfPending.add(key)) {
+            val file = pdfFile(name)
+            val index = page.pdfPage
+            pdfPool.execute {
+                val bmp = try { Pdf.render(file, index) } catch (e: Throwable) { null }
+                post {
+                    pdfPending.remove(key)
+                    if (bmp != null) { pdfCache.put(key, bmp); nodes.remove(page.id); invalidate() }
+                }
+            }
+        }
+        return null
     }
 
     /** Paper changed for the whole notebook. */

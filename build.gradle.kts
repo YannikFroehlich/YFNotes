@@ -19,7 +19,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = commits
-        versionName = "0.2.$commits"
+        versionName = "0.3.$commits"
     }
     // One key for debug and release builds, so either can be installed over the other without uninstalling
     // (uninstalling deletes the notebooks). Locally keystore.properties (gitignored), in the CI the same key from the
@@ -52,4 +52,6 @@ android {
 dependencies {
     // Front-buffered rendering (LowLatencyCanvasView) for the stroke in progress, as in YFPaint.
     implementation("androidx.graphics:graphics-core:1.0.4")
+    // FileProvider for sharing exported PDFs. graphics-core already ships this version, declared to compile against it.
+    implementation("androidx.core:core:1.10.1")
 }

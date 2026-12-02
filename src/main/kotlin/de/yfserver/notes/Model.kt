@@ -53,6 +53,9 @@ class Stroke(val tool: Tool, val color: Int, val width: Float, val pts: FloatArr
 class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList()) {
     /** Bumped on every change, so caches (render node, thumbnail) know they are stale. */
     var version = 0
+    /** Background from an imported PDF: file name in the notebook's pdf/ folder and page index, or null. */
+    var pdf: String? = null
+    var pdfPage = 0
 }
 
 class Notebook(val id: Long, var name: String, var paper: Paper, val pages: MutableList<Page>) {
