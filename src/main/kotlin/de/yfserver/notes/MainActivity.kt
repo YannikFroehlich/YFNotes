@@ -336,26 +336,30 @@ class MainActivity : Activity() {
         open = null; noteView = null; wet = null
 
         val decor = window.decorView
-        val content = findViewById<View>(android.R.id.content)
-        val snap = if (view != null && content != null && content.width > 0 && content.height > 0 && ValueAnimator.areAnimatorsEnabled()) {
+        // Render only NoteView (not WetInk's SurfaceView/LowLatencyCanvasView, which fails on software Canvas).
+        val snap = if (view != null && view.width > 0 && view.height > 0 && ValueAnimator.areAnimatorsEnabled()) {
             runCatching {
-                android.graphics.Bitmap.createBitmap(content.width, content.height, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
-                    content.draw(android.graphics.Canvas(bmp))
+                val sw = maxOf(1, view.width / 2)
+                val sh = maxOf(1, view.height / 2)
+                android.graphics.Bitmap.createBitmap(sw, sh, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                    val c = android.graphics.Canvas(bmp)
+                    c.scale(sw.toFloat() / view.width, sh.toFloat() / view.height)
+                    view.draw(c)
                 }
             }.getOrNull()
         } else null
 
-        if (snap != null && content != null) {
+        if (snap != null && view != null) {
             val origin = IntArray(2).also { decor.getLocationOnScreen(it) }
-            val cPos = IntArray(2).also { content.getLocationOnScreen(it) }
+            val vPos = IntArray(2).also { view.getLocationOnScreen(it) }
             val startRect = RectF(
-                (cPos[0] - origin[0]).toFloat(),
-                (cPos[1] - origin[1]).toFloat(),
-                (cPos[0] - origin[0] + content.width).toFloat(),
-                (cPos[1] - origin[1] + content.height).toFloat(),
+                (vPos[0] - origin[0]).toFloat(),
+                (vPos[1] - origin[1]).toFloat(),
+                (vPos[0] - origin[0] + view.width).toFloat(),
+                (vPos[1] - origin[1] + view.height).toFloat(),
             )
             val endRect = lastCardRect?.let { RectF(it) } ?: RectF(startRect).apply {
-                inset(startRect.width() * 0.06f, startRect.height() * 0.06f)
+                inset(startRect.width() * 0.25f, startRect.height() * 0.25f)
             }
             val flyer = Flyer(snap, endRect, px(12).toFloat(), startRect).apply {
                 setBounds(0, 0, decor.width, decor.height)
@@ -364,12 +368,13 @@ class MainActivity : Activity() {
             decor.overlay.add(flyer)
             showLibrary()
             ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = Motion.EXIT_MS + 120
+                duration = 360L
                 interpolator = Motion.EASE
                 addUpdateListener {
                     val t = it.animatedValue as Float
                     flyer.f = t
-                    flyer.alpha = (255 * (t * 1.25f).coerceIn(0f, 1f)).toInt()
+                    // Keep the flying page solid while shrinking back into the card, then fade out at the end.
+                    flyer.alpha = (255 * (t / 0.28f).coerceIn(0f, 1f)).toInt()
                 }
                 addListener(object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(a: Animator) {
