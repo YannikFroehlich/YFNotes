@@ -124,7 +124,9 @@ class MainActivity : Activity() {
             addView(TextView(context).apply {
                 text = "YFNotes"; textSize = 24f; setTextColor(TEXT); setPadding(px(12), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(pill("Neues Notizbuch", R.drawable.ic_plus) { newNotebook() })
+            // Phones: just the plus, the label doesn't fit next to the name.
+            addView(pill(if (resources.configuration.screenWidthDp < 520) "" else "Neues Notizbuch", R.drawable.ic_plus) { newNotebook() }
+                .apply { contentDescription = "Neues Notizbuch" })
             addView(iconButton(R.drawable.ic_more, "Mehr") {}.apply {
                 setOnClickListener { v ->
                     PopupMenu(context, v).apply {
@@ -147,6 +149,7 @@ class MainActivity : Activity() {
         }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
+            safeArea()
             setBackgroundColor(getColor(R.color.bg))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -190,7 +193,7 @@ class MainActivity : Activity() {
             empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
             for ((k, info) in list.withIndex()) {
-                val card = notebookCard(info).apply {
+                val card = notebookCard(info, col).apply {
                     alpha = 0f
                     translationY = 24 * dp
                     animate().alpha(1f).translationY(0f).setStartDelay(50L + 35L * minOf(k, 8))
@@ -202,7 +205,7 @@ class MainActivity : Activity() {
         } }
     }
 
-    private fun notebookCard(info: NotebookInfo): View = LinearLayout(this).apply {
+    private fun notebookCard(info: NotebookInfo, width: Int): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(px(8), px(8), px(8), px(8))
         springy(0.96f)
@@ -213,7 +216,7 @@ class MainActivity : Activity() {
             BitmapFactory.decodeFile(info.thumb.path)?.let { setImageBitmap(it) }
         }
         addView(thumb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            height = ((resources.displayMetrics.widthPixels / 3) * PAGE_H / PAGE_W).toInt().coerceAtMost(px(300))
+            height = ((width - px(16)) * PAGE_H / PAGE_W).toInt().coerceAtMost(px(300)) // page-shaped in its column
         })
         addView(TextView(context).apply {
             text = info.name; setTextColor(TEXT); textSize = 16f; setPadding(px(4), px(8), px(4), 0); maxLines = 1
@@ -268,10 +271,11 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
         }
         var templates: View? = null
+        fun scroll(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
         val kinds = chips(listOf("Seiten (A4)", "Endlose Leinwand"), { if (canvas) 1 else 0 }) {
             canvas = it == 1
             if (canvas && paper.ordinal >= Paper.PATTERNS) paper = Paper.LINED // templates are A4 pages
-            templates?.visibility = if (canvas) View.GONE else View.VISIBLE
+            (templates?.parent as? View)?.visibility = if (canvas) View.GONE else View.VISIBLE
         }
         val all = Paper.entries
         val papers = chips(all.take(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) }, { paper.ordinal }) { paper = all[it] }
@@ -282,7 +286,7 @@ class MainActivity : Activity() {
             .setTitle("Neues Notizbuch")
             .setView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(px(24), px(8), px(24), 0)
-                addView(name); addView(kinds); addView(papers); addView(templates)
+                addView(name); addView(scroll(kinds)); addView(scroll(papers)); addView(scroll(templates!!))
             })
             .setPositiveButton("Anlegen") { _, _ ->
                 // Made inside the folder or tag the library shows, so it doesn't vanish from view.
@@ -544,7 +548,7 @@ class MainActivity : Activity() {
             addView(iconButton(R.drawable.ic_copy, "Duplizieren") { view.duplicateSelection() })
             if (moveBtn != null) addView(moveBtn)
             addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
-            addView(TextView(context).apply { text = "Farbe: oben antippen"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
+            addView(TextView(context).apply { text = "Farbe antippen: umfärben"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
         }
         view.onSelection = { on ->
             moveBtn?.visibility = if (nb.pages.size > 1) View.VISIBLE else View.GONE
@@ -552,61 +556,116 @@ class MainActivity : Activity() {
         }
         view.onItemTap = { page, item, x, y -> editItem(nb, page, item, x, y) }
 
-        val bar = LinearLayout(this).apply {
+        // Rarely used actions: buttons while the bar has room, otherwise in the "…" menu (hidden from the end).
+        class Action(val icon: Int, val label: String, val run: (View) -> Unit)
+        val actions = listOfNotNull(
+            if (!nb.canvas) Action(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() } else null,
+            if (!nb.canvas) Action(R.drawable.ic_pages, "Seiten") { pageOverview(nb) } else null,
+            Action(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) },
+            Action(R.drawable.ic_upload, "Teilen (PDF / PNG)") { v ->
+                PopupMenu(this, v).apply {
+                    menu.add("Als PDF teilen").setOnMenuItemClickListener { sharePdf(nb); true }
+                    menu.add(if (nb.canvas) "Leinwand als PNG teilen" else "Aktuelle Seite als PNG teilen")
+                        .setOnMenuItemClickListener { sharePng(nb, if (nb.canvas) 0 else view.currentPage() - 1); true }
+                    show()
+                }
+            },
+            Action(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") },
+            Action(R.drawable.ic_file, if (nb.canvas) "Papier" else "Papier und Vorlagen") { choosePaper(nb) },
+        )
+        val actionButtons = actions.map { a -> iconButton(a.icon, a.label) {}.apply { setOnClickListener { a.run(it) } } }
+        val more = iconButton(R.drawable.ic_more, "Mehr") {}.apply {
+            setOnClickListener { v ->
+                PopupMenu(this@MainActivity, v).apply {
+                    for ((a, b) in actions.zip(actionButtons)) if (b.visibility != View.VISIBLE)
+                        menu.add(a.label).setOnMenuItemClickListener { a.run(v); true }
+                    show()
+                }
+            }
+        }
+        fun card() = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(SURFACE, px(18), BORDER)
             elevation = px(4).toFloat()
-            setPadding(px(6), px(6), px(10), px(6))
+            setPadding(px(6), px(6), px(6), px(6))
+        }
+        fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val pens = row()
+        val colors = row()
+        buildTools(pens, colors)
+        val title = TextView(this).apply {
+            text = nb.name; setTextColor(TEXT); textSize = 16f; setPadding(px(6), 0, px(12), 0); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(200)
+            setOnClickListener { renameOpen(nb) }
+            titleView = this
+        }
+        undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }
+        redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }
+        val room = resources.configuration.screenWidthDp * dp - px(24) // the bar's 12 dp margins
+        /** Hides actions from the end until [bar] fits the screen; false if it doesn't fit even then. */
+        fun fit(bar: View): Boolean {
+            actionButtons.forEach { it.visibility = View.VISIBLE }
+            fun width() = bar.run { measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED); measuredWidth }
+            var hidden = 0
+            while (width() > room && hidden < actionButtons.size) actionButtons[actionButtons.size - 1 - hidden++].visibility = View.GONE
+            more.visibility = if (hidden > 0) View.VISIBLE else View.GONE
+            return width() <= room
+        }
+        val bar = card().apply {
             addView(iconButton(R.drawable.logo, "Bibliothek", tint = false) { closeEditor() })
-            addView(TextView(context).apply {
-                text = nb.name; setTextColor(TEXT); textSize = 16f; setPadding(px(6), 0, px(12), 0); maxLines = 1
-                setOnClickListener { renameOpen(nb) }
-                titleView = this
-            })
+            addView(title)
             addView(divider())
-            addView(LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; buildTools(this) })
+            addView(pens)
             addView(divider())
-            undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }.also { addView(it) }
-            redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }.also { addView(it) }
+            addView(colors)
             addView(divider())
-            addView(iconButton(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) })
-            addView(iconButton(R.drawable.ic_file, "Papier") { choosePaper(nb) })
-            addView(iconButton(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") })
-            addView(iconButton(R.drawable.ic_upload, "Teilen (PDF / PNG)") {}.apply {
-                setOnClickListener { v ->
-                    PopupMenu(context, v).apply {
-                        menu.add("Als PDF teilen").setOnMenuItemClickListener { sharePdf(nb); true }
-                        menu.add(if (nb.canvas) "Leinwand als PNG teilen" else "Aktuelle Seite als PNG teilen")
-                            .setOnMenuItemClickListener { sharePng(nb, if (nb.canvas) 0 else view.currentPage() - 1); true }
-                        show()
-                    }
-                }
-            })
-            if (!nb.canvas) {
-                addView(iconButton(R.drawable.ic_pages, "Seiten") { pageOverview(nb) })
-                addView(iconButton(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() })
+            addView(undoBtn); addView(redoBtn)
+            addView(divider())
+            actionButtons.forEach { addView(it) }
+            addView(more)
+        }
+        // Narrow screen (phone, tablet upright): pens and colors move to a card at the bottom, the top keeps the rest.
+        val bottomTools: View? = if (fit(bar)) null else {
+            for (v in listOf(pens, colors)) {
+                val i = bar.indexOfChild(v)
+                bar.removeViewAt(i + 1) // its divider
+                bar.removeView(v)
+            }
+            title.maxWidth = px(140)
+            fit(bar)
+            fun scroller(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
+            card().apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(scroller(pens)); addView(scroller(colors))
             }
         }
-        val barScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            setPadding(px(12), px(12), px(12), px(12))
-            addView(bar)
+        val top = FrameLayout(this).apply { setPadding(px(12), px(12), px(12), px(12)); clipToPadding = false; addView(bar) }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(px(12), 0, px(12), px(12)); clipToPadding = false
+            addView(selBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = if (bottomTools == null) px(16) else px(10)
+            })
+            if (bottomTools != null) addView(bottomTools)
         }
         setContentView(FrameLayout(this).apply {
             addView(view)
             addView(w.view)
-            addView(barScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-            addView(selBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(28) })
+            addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            safeArea()
             if (!keepView && animateEditor) {
                 alpha = 0f; scaleX = 0.96f; scaleY = 0.96f
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
             } else if (!keepView) {
-                barScroll.alpha = 0f
-                barScroll.translationY = -28 * dp
-                barScroll.animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+                for ((v, dy) in listOf(top to -28f, bottomTools to 28f)) v?.apply {
+                    alpha = 0f
+                    translationY = dy * dp
+                    animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+                }
             }
         })
         refreshTools()
@@ -616,7 +675,7 @@ class MainActivity : Activity() {
     private val refreshers = ArrayList<() -> Unit>()
     private var toolPill: SlidingPill? = null
 
-    private fun buildTools(row: LinearLayout) {
+    private fun buildTools(row: LinearLayout, colorRow: LinearLayout) {
         val view = noteView ?: return
         refreshers.clear()
         val pill = SlidingPill(ACCENT, px(12).toFloat()).also { it.attach(row); toolPill = it }
@@ -662,7 +721,11 @@ class MainActivity : Activity() {
         tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe, oben = drehen", null, text = true)
         refreshers += { pill.moveTo(active) }
         row.addView(divider())
-        for (c in Ink.COLORS) row.addView(View(this).apply {
+        row.addView(iconButton(R.drawable.ic_ruler, "Lineal: mit Fingern verschieben und drehen, Stift an der Kante zieht gerade Linien") {
+            view.ruler = !view.ruler
+            refreshTools()
+        }.also { b -> refreshers += { b.background = if (view.ruler) rounded(RAISED, px(12)) else null } })
+        for (c in Ink.COLORS) colorRow.addView(View(this).apply {
             val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
             background = ring
             contentDescription = "Farbe"
@@ -680,8 +743,8 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
             marginStart = px(4); marginEnd = px(4)
         })
-        row.addView(divider())
-        for ((i, s) in Ink.WIDTHS.withIndex()) row.addView(FrameLayout(this).apply {
+        colorRow.addView(divider())
+        for ((i, s) in Ink.WIDTHS.withIndex()) colorRow.addView(FrameLayout(this).apply {
             contentDescription = "Stärke ${i + 1}"
             addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
                 FrameLayout.LayoutParams(px(6 + 5 * i), px(6 + 5 * i), Gravity.CENTER))
@@ -695,11 +758,11 @@ class MainActivity : Activity() {
                 background = if (sized && view.size == s) rounded(RAISED, px(12)) else null
             }
         }, LinearLayout.LayoutParams(px(40), px(40)))
-        row.addView(divider())
+        colorRow.addView(divider())
         val favs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(favs)
+        colorRow.addView(favs)
         fillFavorites(favs)
-        row.addView(iconButton(R.drawable.ic_star, "Aktuellen Stift als Favorit speichern") {
+        colorRow.addView(iconButton(R.drawable.ic_star, "Aktuellen Stift als Favorit speichern") {
             val f = Favorite(view.tool, view.color, view.size)
             val list = favorites
             when {
@@ -709,11 +772,6 @@ class MainActivity : Activity() {
                 else -> { favorites = list + f; fillFavorites(favs); note("Favorit gespeichert") }
             }
         })
-        row.addView(divider())
-        row.addView(iconButton(R.drawable.ic_ruler, "Lineal: mit Fingern verschieben und drehen, Stift an der Kante zieht gerade Linien") {
-            view.ruler = !view.ruler
-            refreshTools()
-        }.also { b -> refreshers += { b.background = if (view.ruler) rounded(RAISED, px(12)) else null } })
     }
 
     /** A saved pen: tool, color and width, picked with one tap. */
@@ -1107,6 +1165,13 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Keeps content out of the system bars and cutouts (edge-to-edge on Android 15+; no-op where the window already does it). */
+    private fun View.safeArea() = setOnApplyWindowInsetsListener { v, insets ->
+        val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        v.setPadding(b.left, b.top, b.right, b.bottom)
+        insets
+    }
+
     private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color); cornerRadius = radius.toFloat()
         if (stroke != null) setStroke(px(1), stroke)
@@ -1132,7 +1197,8 @@ class MainActivity : Activity() {
         compoundDrawablePadding = px(6)
         gravity = Gravity.CENTER_VERTICAL
         background = rounded(ACCENT, px(20))
-        setPadding(px(14), px(9), px(16), px(9))
+        if (label.isEmpty()) { compoundDrawablePadding = 0; setPadding(px(11), px(9), px(11), px(9)) }
+        else setPadding(px(14), px(9), px(16), px(9))
         springy(0.95f)
         setOnClickListener { click() }
     }

@@ -21,6 +21,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Sync mit yfsrv1:** „…“ → „Sync einrichten“, Adresse des Sync-Dienstes eintragen (Standard `http://192.168.178.175:8097`). Danach gleicht die App beim Öffnen der Bibliothek ab (höchstens alle 30 s, über „Sync …“ sofort). Nur im Heimnetz oder über das FritzBox-VPN erreichbar. Geänderte Notizbücher werden hoch- oder heruntergeladen; wurde eines auf zwei Geräten geändert, bleibt die eigene Version und die andere kommt als „(Konflikt)“-Kopie dazu. Gelöschte Notizbücher landen auf dem Server im Papierkorb (`data/trash/`).
 - **Sichern:** „…“ → „Alle sichern (ZIP)“ speichert alle Notizbücher in eine Datei. „Wiederherstellen (ZIP)“ holt sie zurück; vorhandene Notizbücher werden nie überschrieben.
 - Gespeichert wird automatisch kurz nach jeder Änderung und beim Verlassen.
+- **Tablet, Hochformat, Handy:** Die Leiste passt sich der Breite an. Wird es eng, wandern Papier, Bild, Teilen usw. ins „…“-Menü; reicht auch das nicht (Handy, Tablet hochkant), stehen Stifte und Farben unten in einer eigenen Karte.
 - Hell und dunkel folgen der Systemeinstellung. Die Seiten bleiben immer hell wie Papier.
 
 ## Bekannte Grenzen
