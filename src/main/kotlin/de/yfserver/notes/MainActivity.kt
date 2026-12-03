@@ -964,19 +964,16 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(px(40), px(40)))
         colorRow.addView(divider())
-        val favs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        colorRow.addView(favs)
-        fillFavorites(favs)
-        colorRow.addView(iconButton(R.drawable.ic_star, "Aktuellen Stift als Favorit speichern") {
-            val f = Favorite(view.tool, view.color, view.size)
-            val list = favorites
-            when {
-                view.eraser || view.lasso || view.laser || view.textTool -> note("Erst einen Stift wählen")
-                f in list -> note("Schon gespeichert")
-                list.size >= MAX_FAVORITES -> note("Höchstens $MAX_FAVORITES Favoriten. Lange drücken entfernt einen.")
-                else -> { favorites = list + f; fillFavorites(favs); note("Favorit gespeichert") }
-            }
-        })
+        val starBtn = iconButton(R.drawable.ic_star, "Stift-Favoriten") {}.apply {
+            setOnClickListener { v -> favoritesMenu(v) }
+        }
+        colorRow.addView(starBtn)
+        refreshers += {
+            val on = !view.eraser && !view.lasso && !view.laser && !view.textTool &&
+                favorites.any { it.tool == view.tool && it.color == view.color && it.size == view.size }
+            starBtn.imageTintList = ColorStateList.valueOf(if (on) ACCENT else getColor(R.color.icon))
+            starBtn.background = if (on) rounded(RAISED, px(12)) else null
+        }
     }
 
     /** A saved pen: tool, color and width, picked with one tap. */
@@ -992,27 +989,134 @@ class MainActivity : Activity() {
         }.take(MAX_FAVORITES)
         set(v) { prefs.edit().putString("pen_favorites", v.joinToString(";") { "${it.tool.ordinal},${it.color},${it.size}" }).apply() }
 
-    private fun fillFavorites(row: LinearLayout) {
+    /** Floating dropdown menu for saved pen favorites (replaces inline icons; always high-contrast in dark mode). */
+    private fun favoritesMenu(anchor: View) {
         val view = noteView ?: return
-        row.removeAllViews()
-        for (f in favorites) row.addView(iconButton(TOOL_ICONS.getValue(f.tool), "${TOOL_NAMES.getValue(f.tool)}, Stärke ${Ink.WIDTHS.indexOfFirst { it == f.size } + 1}") {
-            view.tool = f.tool; view.color = f.color; view.size = f.size
-            view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false
-            view.clearSelection(); view.invalidate()
-            refreshTools()
-        }.apply {
-            imageTintList = ColorStateList.valueOf(f.color)
-            val d = 4 + 2 * Ink.WIDTHS.indexOfFirst { it == f.size } // dot: the width
-            foreground = android.graphics.drawable.InsetDrawable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) },
-                px(36 - d), px(36 - d), px(4), px(4))
-            setOnLongClickListener {
-                favorites = favorites - f; fillFavorites(row); note("Favorit entfernt"); true
+        val sizeNames = arrayOf("Fein", "Mittel", "Dick")
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(SURFACE, px(16), BORDER)
+            elevation = px(8).toFloat()
+            setPadding(px(10), px(10), px(10), px(10))
+            minimumWidth = px(260)
+        }
+        val popup = android.widget.PopupWindow(
+            content,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true,
+        ).apply {
+            isOutsideTouchable = true
+            elevation = px(8).toFloat()
+        }
+
+        fun rebuild() {
+            content.removeAllViews()
+            val list = favorites
+            val isPenActive = !view.eraser && !view.lasso && !view.laser && !view.textTool
+            val cur = Favorite(view.tool, view.color, view.size)
+            val canSave = isPenActive && cur !in list && list.size < MAX_FAVORITES
+
+            // Top action: save current pen
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(RAISED, px(11))
+                setPadding(px(12), px(9), px(12), px(9))
+                alpha = if (canSave) 1f else 0.45f
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_plus)
+                    imageTintList = ColorStateList.valueOf(ACCENT)
+                }, LinearLayout.LayoutParams(px(18), px(18)).apply { marginEnd = px(8) })
+                addView(TextView(context).apply {
+                    text = when {
+                        !isPenActive -> "Erst einen Stift wählen"
+                        cur in list -> "Aktueller Stift gespeichert"
+                        list.size >= MAX_FAVORITES -> "Maximal $MAX_FAVORITES Favoriten"
+                        else -> "Aktuellen Stift speichern"
+                    }
+                    setTextColor(TEXT); textSize = 14f
+                })
+                setOnClickListener {
+                    if (!canSave) return@setOnClickListener
+                    favorites = list + cur
+                    refreshTools()
+                    rebuild()
+                    note("Favorit gespeichert")
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            // Divider
+            content.addView(View(this).apply { setBackgroundColor(BORDER) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(1)).apply { topMargin = px(8); bottomMargin = px(6) })
+
+            if (list.isEmpty()) {
+                content.addView(TextView(this).apply {
+                    text = "Noch keine Stifte gespeichert."
+                    setTextColor(MUTED); textSize = 13.5f
+                    setPadding(px(10), px(8), px(10), px(8))
+                })
+            } else {
+                for (f in list) {
+                    val active = isPenActive && view.tool == f.tool && view.color == f.color && view.size == f.size
+                    val sizeIdx = Ink.WIDTHS.indexOfFirst { it == f.size }.coerceIn(0, sizeNames.lastIndex)
+                    val subtitle = if (f.tool == Tool.HIGHLIGHTER) TOOL_NAMES.getValue(f.tool)
+                        else "${TOOL_NAMES.getValue(f.tool)} · ${sizeNames[sizeIdx]}"
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = if (active) rounded(RAISED, px(11), ACCENT) else null
+                        setPadding(px(10), px(7), px(6), px(7))
+                        // High-contrast tool icon (always readable in dark mode)
+                        addView(ImageView(context).apply {
+                            setImageResource(TOOL_ICONS.getValue(f.tool))
+                            imageTintList = ColorStateList.valueOf(getColor(R.color.icon))
+                        }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(10) })
+                        // Color swatch with visible rim for dark colors in dark mode
+                        addView(View(context).apply {
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(f.color)
+                                setStroke(px(1), if (android.graphics.Color.luminance(f.color) < 0.05f) MUTED else BORDER)
+                            }
+                        }, LinearLayout.LayoutParams(px(16), px(16)).apply { marginEnd = px(10) })
+                        // Tool + width label
+                        addView(TextView(context).apply {
+                            text = subtitle; setTextColor(TEXT); textSize = 14f
+                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(8) })
+                        // Delete button
+                        addView(iconButton(R.drawable.ic_trash, "Entfernen") {
+                            favorites = favorites - f
+                            refreshTools()
+                            rebuild()
+                        }.apply {
+                            imageTintList = ColorStateList.valueOf(MUTED)
+                            setPadding(px(7), px(7), px(7), px(7))
+                        }, LinearLayout.LayoutParams(px(34), px(34)))
+                        setOnClickListener {
+                            view.tool = f.tool; view.color = f.color; view.size = f.size
+                            view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false
+                            view.clearSelection(); view.invalidate()
+                            refreshTools()
+                            popup.dismiss()
+                        }
+                    }
+                    content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = px(2)
+                    })
+                }
             }
-            refreshers += {
-                val on = !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == f.tool && view.color == f.color && view.size == f.size
-                background = if (on) rounded(RAISED, px(12)) else null
-            }
-        })
+        }
+
+        rebuild()
+        val loc = IntArray(2).also { anchor.getLocationOnScreen(it) }
+        val inBottomHalf = loc[1] > resources.displayMetrics.heightPixels / 2
+        if (inBottomHalf) {
+            content.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            popup.showAsDropDown(anchor, 0, -(anchor.height + content.measuredHeight + px(8)))
+        } else {
+            popup.showAsDropDown(anchor, 0, px(8))
+        }
     }
 
     private fun refreshTools() {
