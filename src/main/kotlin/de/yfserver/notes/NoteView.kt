@@ -247,7 +247,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val nb = notebook ?: return
         val page = nb.pages.getOrNull(i) ?: return
         if (page.pdf == null) {
-            if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paper)) else drawPage(c, page, nb.paper)
+            if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paperOf(page))) else drawPage(c, page, nb.paperOf(page))
             return
         }
         ink.drawPaper(c, Paper.BLANK)
@@ -328,8 +328,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             canvas.translate(scrollX0, top)
             canvas.scale(scale, scale)
             canvas.drawRect(-1f / scale, 2f / scale, PAGE_W + 1f / scale, PAGE_H + 3f / scale, shadow)
-            if (canvas.isHardwareAccelerated) { if (page.pdf != null) drawPdf(canvas, page); canvas.drawRenderNode(node(page, nb.paper)) }
-            else drawPage(canvas, page, nb.paper)
+            if (canvas.isHardwareAccelerated) { if (page.pdf != null) drawPdf(canvas, page); canvas.drawRenderNode(node(page, nb.paperOf(page))) }
+            else drawPage(canvas, page, nb.paperOf(page))
             if (i == selPage) drawSelection(canvas)
             drawItemFrames(canvas, page)
             canvas.restore()

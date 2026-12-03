@@ -114,6 +114,10 @@ class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val ite
     /** Background from an imported PDF: file name in the notebook's pdf/ folder and page index, or null. */
     var pdf: String? = null
     var pdfPage = 0
+    /** Own template for this page, or null: the notebook's [Notebook.paper]. */
+    var paper: Paper? = null
+    /** Bookmark title (table of contents), or null. */
+    var bookmark: String? = null
 }
 
 /** [canvas]: endless canvas (one unbounded page) instead of A4 pages; fixed when the notebook is made. */
@@ -123,6 +127,7 @@ class Notebook(val id: Long, var name: String, var paper: Paper, val pages: Muta
     var folder = ""
     var tags: List<String> = emptyList()
     var pinned = false
+    fun paperOf(p: Page) = p.paper ?: paper
 }
 
 const val PAGE_W = 840f  // A4 portrait, 4 units per mm

@@ -116,6 +116,17 @@ class MainActivity : Activity() {
             columnCount = maxOf(2, (resources.configuration.screenWidthDp - 48) / 220)
             useDefaultMargins = false
         }
+        var render: () -> Unit = {}
+        // Search by name, folder and tags over all notebooks (the folder/tag filter is set aside while it has text).
+        val search = EditText(this).apply {
+            hint = "Notizbücher durchsuchen …"; isSingleLine = true; inputType = InputType.TYPE_CLASS_TEXT
+            setText(libQuery); visibility = if (libQuery.isEmpty()) View.GONE else View.VISIBLE
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) { libQuery = e.toString().trim(); render() }
+            })
+        }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -127,6 +138,10 @@ class MainActivity : Activity() {
             // Phones: just the plus, the label doesn't fit next to the name.
             addView(pill(if (resources.configuration.screenWidthDp < 520) "" else "Neues Notizbuch", R.drawable.ic_plus) { newNotebook() }
                 .apply { contentDescription = "Neues Notizbuch" })
+            addView(iconButton(R.drawable.ic_search, "Notizbücher durchsuchen") {
+                if (search.visibility == View.VISIBLE) { search.setText(""); search.visibility = View.GONE; hideKeyboard(search) } // closes and clears
+                else { search.visibility = View.VISIBLE; search.requestFocus(); showKeyboard(search) }
+            }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
             addView(iconButton(R.drawable.ic_more, "Mehr") {}.apply {
                 setOnClickListener { v ->
                     PopupMenu(context, v).apply {
@@ -154,6 +169,9 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(header)
+                addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(px(24), 0, px(24), px(8))
+                })
                 addView(filterScroll)
                 addView(empty)
                 addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -182,26 +200,41 @@ class MainActivity : Activity() {
                 springy(0.95f)
                 setOnClickListener { libFilter = key; showLibrary(sync = false) }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
-            val list = when {
-                libFilter.startsWith("f:") -> all.filter { it.folder == libFilter.drop(2) }
-                libFilter.startsWith("t:") -> all.filter { libFilter.drop(2) in it.tags }
-                else -> all
-            }
-            grid.layoutTransition = null
-            grid.removeAllViews()
-            if (all.isNotEmpty()) empty.text = "Hier ist noch nichts. „Neues Notizbuch“ legt eins hier an."
-            empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-            val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
-            for ((k, info) in list.withIndex()) {
-                val card = notebookCard(info, col).apply {
-                    alpha = 0f
-                    translationY = 24 * dp
-                    animate().alpha(1f).translationY(0f).setStartDelay(50L + 35L * minOf(k, 8))
-                        .setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+            var first = true
+            render = {
+                val q = libQuery
+                val list = when {
+                    q.isNotEmpty() -> all.filter { i ->
+                        i.name.contains(q, ignoreCase = true) || i.folder.contains(q, ignoreCase = true) || i.tags.any { it.contains(q.trimStart('#'), ignoreCase = true) }
+                    }
+                    libFilter.startsWith("f:") -> all.filter { it.folder == libFilter.drop(2) }
+                    libFilter.startsWith("t:") -> all.filter { libFilter.drop(2) in it.tags }
+                    else -> all
                 }
-                grid.addView(card, GridLayout.LayoutParams().apply { width = col })
+                filterScroll.alpha = if (q.isEmpty()) 1f else 0.4f // the filter doesn't apply while searching
+                grid.layoutTransition = null
+                grid.removeAllViews()
+                empty.text = when {
+                    all.isEmpty() -> "Noch keine Notizbücher. Oben rechts eins anlegen."
+                    q.isNotEmpty() -> "Nichts gefunden für „$q“."
+                    else -> "Hier ist noch nichts. „Neues Notizbuch“ legt eins hier an."
+                }
+                empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+                val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
+                for ((k, info) in list.withIndex()) {
+                    val card = notebookCard(info, col)
+                    if (first) card.apply { // cards fly in once, not on every typed letter
+                        alpha = 0f
+                        translationY = 24 * dp
+                        animate().alpha(1f).translationY(0f).setStartDelay(50L + 35L * minOf(k, 8))
+                            .setDuration(Motion.ENTER_MS).setInterpolator(Spring())
+                    }
+                    grid.addView(card, GridLayout.LayoutParams().apply { width = col })
+                }
+                first = false
+                grid.post { grid.layoutTransition = Motion.smoothLayout() }
             }
-            grid.post { grid.layoutTransition = Motion.smoothLayout() }
+            render()
         } }
     }
 
@@ -304,6 +337,10 @@ class MainActivity : Activity() {
         get() = prefs.getString("library_filter", "") ?: ""
         set(v) { prefs.edit().putString("library_filter", v).apply() }
     private var libraryList: List<NotebookInfo> = emptyList()
+    private var libQuery = "" // library search, kept while the app runs
+
+    private fun showKeyboard(v: View) = getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(v, 0)
+    private fun hideKeyboard(v: View) = getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
 
     private fun chooseFolder(info: NotebookInfo) {
         val folders = libraryList.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -562,6 +599,7 @@ class MainActivity : Activity() {
             if (!nb.canvas) Action(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() } else null,
             if (!nb.canvas) Action(R.drawable.ic_pages, "Seiten") { pageOverview(nb) } else null,
             Action(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) },
+            if (!nb.canvas) Action(R.drawable.ic_bookmark, "Inhaltsverzeichnis") { tocDialog(nb) } else null,
             Action(R.drawable.ic_upload, "Teilen (PDF / PNG)") { v ->
                 PopupMenu(this, v).apply {
                     menu.add("Als PDF teilen").setOnMenuItemClickListener { sharePdf(nb); true }
@@ -847,7 +885,12 @@ class MainActivity : Activity() {
                     }
                 }.apply { background = rounded(Ink.PAPER, px(4), BORDER); clipToOutline = true },
                     LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
-                addView(TextView(context).apply { text = "${i + 1}"; setTextColor(MUTED); textSize = 13f; gravity = Gravity.CENTER })
+                addView(TextView(context).apply {
+                    val mark = nb.pages[i].bookmark
+                    text = if (mark == null) "${i + 1}" else "${i + 1} · $mark"
+                    setTextColor(if (mark == null) MUTED else ACCENT); textSize = 13f; gravity = Gravity.CENTER
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(120)
+                })
                 setOnClickListener { view.showPage(i); dialog?.dismiss() }
                 setOnLongClickListener { v ->
                     PopupMenu(context, v).apply {
@@ -855,6 +898,7 @@ class MainActivity : Activity() {
                         menu.add("Neue Seite danach").setOnMenuItemClickListener { view.insertPage(i + 1); fill(); true }
                         if (i > 0) menu.add("Nach vorne").setOnMenuItemClickListener { view.movePage(i, i - 1); fill(); true }
                         if (i < nb.pages.size - 1) menu.add("Nach hinten").setOnMenuItemClickListener { view.movePage(i, i + 1); fill(); true }
+                        menu.add("Lesezeichen …").setOnMenuItemClickListener { editBookmark(nb, i) { fill() }; true }
                         menu.add("Als PNG teilen").setOnMenuItemClickListener { dialog?.dismiss(); sharePng(nb, i); true }
                         if (nb.pages.size > 1) menu.add("Löschen").setOnMenuItemClickListener {
                             AlertDialog.Builder(this@MainActivity).setTitle("Seite ${i + 1} löschen?")
@@ -876,17 +920,61 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Paper or template: for the whole notebook, or (several pages) only for the page in view. */
     private fun choosePaper(nb: Notebook) {
+        val view = noteView ?: return
         val all = if (nb.canvas) Paper.entries.take(Paper.PATTERNS) else Paper.entries
-        AlertDialog.Builder(this).setTitle(if (nb.canvas) "Papier" else "Papier und Vorlagen")
-            .setSingleChoiceItems(all.map { PAPER_NAMES[it] }.toTypedArray(), all.indexOf(nb.paper)) { d, i ->
-                nb.paper = all[i]
-                nb.pages.forEach { it.version++ } // all pages (and the thumbnail) are written again
-                nb.modified = System.currentTimeMillis()
-                noteView?.paperChanged()
-                store.save(nb)
-                d.dismiss()
-            }.show()
+        val at = if (nb.canvas) 0 else view.currentPage() - 1
+        val page = nb.pages[at]
+        var pick = all.indexOf(nb.paperOf(page)).coerceAtLeast(0)
+        fun apply(onlyPage: Boolean) {
+            if (onlyPage) { page.paper = all[pick].takeIf { it != nb.paper }; page.version++ }
+            else { nb.paper = all[pick]; nb.pages.forEach { it.paper = null; it.version++ } } // pages and thumbnail are written again
+            nb.modified = System.currentTimeMillis()
+            view.paperChanged()
+            store.save(nb)
+        }
+        val b = AlertDialog.Builder(this).setTitle(if (nb.canvas) "Papier" else "Papier und Vorlagen")
+            .setSingleChoiceItems(all.map { PAPER_NAMES[it] }.toTypedArray(), pick) { _, i -> pick = i }
+            .setNegativeButton("Abbrechen", null)
+        if (nb.pages.size > 1) b.setPositiveButton("Alle Seiten") { _, _ -> apply(false) }.setNeutralButton("Nur Seite ${at + 1}") { _, _ -> apply(true) }
+        else b.setPositiveButton("OK") { _, _ -> apply(false) }
+        b.show()
+    }
+
+    /** Bookmarked pages; tap jumps there. */
+    private fun tocDialog(nb: Notebook) {
+        val view = noteView ?: return
+        val marked = nb.pages.withIndex().filter { it.value.bookmark != null }
+        val at = view.currentPage() - 1
+        val b = AlertDialog.Builder(this).setTitle("Inhaltsverzeichnis")
+        if (marked.isEmpty()) b.setMessage("Noch keine Lesezeichen. Unten die aktuelle Seite markieren, oder in der Seitenübersicht lange auf eine Seite drücken.")
+        else b.setItems(marked.map { "${it.value.bookmark}   ·   Seite ${it.index + 1}" }.toTypedArray()) { _, w -> view.showPage(marked[w].index) }
+        b.setPositiveButton(if (nb.pages[at].bookmark == null) "Seite ${at + 1} markieren" else "Lesezeichen Seite ${at + 1}") { _, _ -> editBookmark(nb, at) }
+            .setNegativeButton("Schließen", null).show()
+    }
+
+    private fun editBookmark(nb: Notebook, i: Int, done: () -> Unit = {}) {
+        val page = nb.pages[i]
+        val field = EditText(this).apply {
+            setText(page.bookmark ?: "Seite ${i + 1}"); setSelectAllOnFocus(true); isSingleLine = true // typing replaces the suggestion
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(android.text.InputFilter.LengthFilter(60))
+        }
+        fun set(v: String?) {
+            page.bookmark = v
+            nb.modified = System.currentTimeMillis()
+            store.save(nb)
+            note(if (v == null) "Lesezeichen entfernt" else "Lesezeichen: $v")
+            done()
+        }
+        val b = AlertDialog.Builder(this).setTitle("Lesezeichen für Seite ${i + 1}")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(field) })
+            .setPositiveButton("OK") { _, _ -> set(field.text.toString().trim().ifEmpty { null }) }
+            .setNegativeButton("Abbrechen", null)
+        if (page.bookmark != null) b.setNeutralButton("Entfernen") { _, _ -> set(null) }
+        b.show().window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        field.requestFocus()
     }
 
     private fun renameOpen(nb: Notebook) {
