@@ -37,6 +37,8 @@ class NotebookInfo(
  */
 class Store(context: Context) {
     private val root = File(context.filesDir, "notebooks").apply { mkdirs() }
+    /** Deleted notebooks: `trash/<id>/` (the whole folder plus a `deleted` file with the time), kept [TRASH_DAYS]. */
+    private val trash = File(context.filesDir, "trash")
     private val exportDir = File(context.cacheDir, "export")
     private val queue = Executors.newSingleThreadExecutor()
     /** UI thread: page version last handed to the queue, per page id; unchanged pages are not written again. */
@@ -230,8 +232,42 @@ class Store(context: Context) {
         }
     }
 
+    /** Moves the notebook to the trash (sync sees it as deleted, as before). */
     fun delete(id: Long, done: () -> Unit) = queue.execute {
-        dir(id).deleteRecursively()
+        val t = File(trash, "$id")
+        t.deleteRecursively()
+        trash.mkdirs()
+        if (dir(id).renameTo(t)) File(t, "deleted").writeText(System.currentTimeMillis().toString())
+        else dir(id).deleteRecursively()
+        done()
+    }
+
+    class Trashed(val id: Long, val name: String, val pages: Int, val deleted: Long)
+
+    /** The trash, newest first; entries older than [TRASH_DAYS] are removed for good on the way. */
+    fun trashList(done: (List<Trashed>) -> Unit) = queue.execute {
+        val limit = System.currentTimeMillis() - TRASH_DAYS * 24 * 3600 * 1000L
+        val out = trash.listFiles().orEmpty().mapNotNull { d ->
+            val id = d.name.toLongOrNull() ?: return@mapNotNull null
+            val at = runCatching { File(d, "deleted").readText().trim().toLong() }.getOrDefault(0L)
+            if (at < limit) { d.deleteRecursively(); return@mapNotNull null }
+            val j = runCatching { JSONObject(File(d, "notebook.json").readText()) }.getOrNull() ?: return@mapNotNull null
+            Trashed(id, j.optString("name"), j.optJSONArray("pages")?.length() ?: 0, at)
+        }.sortedByDescending { it.deleted }
+        done(out)
+    }
+
+    /** Back from the trash, under a new id if one was taken meanwhile (never overwrites). done(false) on failure. */
+    fun untrash(id: Long, done: (Boolean) -> Unit) = queue.execute {
+        val t = File(trash, "$id")
+        File(t, "deleted").delete()
+        val target = if (dir(id).exists()) dir(newId()) else dir(id)
+        done(t.exists() && t.renameTo(target))
+    }
+
+    /** Removes from the trash for good; null = all. */
+    fun purge(id: Long?, done: () -> Unit) = queue.execute {
+        if (id == null) trash.deleteRecursively() else File(trash, "$id").deleteRecursively()
         done()
     }
 
@@ -252,6 +288,22 @@ class Store(context: Context) {
             Log.w("Store", "import failed: $e")
             dir(id).deleteRecursively()
             done(null, e.message ?: e.toString())
+        }
+    }
+
+    /** Copies a PDF into notebook [id] for new pages behind the last one. done(file name, page count, error). */
+    fun addPdf(resolver: ContentResolver, uri: Uri, id: Long, done: (String?, Int, String?) -> Unit) = queue.execute {
+        var file: File? = null
+        try {
+            var n = System.currentTimeMillis()
+            while (pdfFile(id, "$n.pdf").exists()) n++
+            file = pdfFile(id, "$n.pdf").apply { parentFile!!.mkdirs() }
+            resolver.openInputStream(uri)?.use { copyLimited(it, file, Pdf.MAX_BYTES) } ?: throw IOException("Datei nicht lesbar")
+            done(file.name, Pdf.pageCount(file), null)
+        } catch (e: Throwable) {
+            Log.w("Store", "add pdf failed: $e")
+            file?.delete()
+            done(null, 0, e.message ?: e.toString())
         }
     }
 
@@ -651,6 +703,7 @@ class Store(context: Context) {
     private companion object {
         const val MAX_TAGS = 10
         const val MAX_BOOKMARK = 60
+        const val TRASH_DAYS = 30
         fun cleanLabel(s: String) = s.trim().trimStart('#').trim().take(40)
         const val MAX_PDF_PT = 14400f // largest PDF page side
         val SAFE_NAME = Regex("[0-9]{1,20}\\.pdf")
