@@ -391,7 +391,7 @@ class MainActivity : Activity() {
         val pw = PAGE_W * s
         val ph = PAGE_H * s
         val left = (content.width - pw) / 2f + (cPos[0] - origin[0])
-        val top = PAGE_GAP * s + (cPos[1] - origin[1])
+        val top = px(76) + PAGE_GAP * s + (cPos[1] - origin[1]) // ponytail: below a one-row bar; phones center the page, the fade hides the gap
         val target = RectF(left, top, left + pw, top + ph)
 
         val backdrop = ColorDrawable(getColor(R.color.bg)).apply { setBounds(0, 0, decor.width, decor.height) }
@@ -657,6 +657,10 @@ class MainActivity : Activity() {
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             safeArea()
+            // The page area is what the bars leave free (bars float over the view, which fills the screen).
+            fun insets() = view.setInsets(top.height.toFloat(), (bottomTools?.let { it.height + px(12) } ?: 0).toFloat())
+            top.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
+            bottomTools?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
             if (!keepView && animateEditor) {
                 alpha = 0f; scaleX = 0.96f; scaleY = 0.96f
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
@@ -738,7 +742,8 @@ class MainActivity : Activity() {
             }
             refreshers += {
                 val on = !view.eraser && !view.lasso && view.color == c
-                ring.setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
+                // Black would vanish on the dark bar without a visible rim.
+                ring.setStroke(px(if (on) 3 else 1), if (on) ACCENT else if (android.graphics.Color.luminance(c) < 0.05f) MUTED else BORDER)
             }
         }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
             marginStart = px(4); marginEnd = px(4)
