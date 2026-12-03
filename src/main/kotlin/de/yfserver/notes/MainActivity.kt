@@ -39,6 +39,9 @@ private const val PICK_IMAGE = 4
 private val TEXT_SIZES = floatArrayOf(18f, 26f, 40f) // page units (4.5, 6.5, 10 mm), by pen size
 private const val MAX_FAVORITES = 8
 /** Quick settings tile and launcher shortcut: open the "Eingang" notebook on a fresh page. */
+/** Lasso "Kopieren": strokes and items, kept while the app runs; [nb] owns the pictures' files. */
+private object Clip { var nb = 0L; var strokes: List<Stroke> = emptyList(); var items: List<Item> = emptyList() }
+
 const val ACTION_QUICK_NOTE = "de.yfserver.notes.QUICK_NOTE"
 private val TOOL_NAMES = mapOf(Tool.PEN to "Füller", Tool.BALLPOINT to "Kugelschreiber", Tool.PENCIL to "Bleistift", Tool.HIGHLIGHTER to "Textmarker")
 private val TOOL_ICONS = mapOf(Tool.PEN to R.drawable.ic_feather, Tool.BALLPOINT to R.drawable.ic_pen, Tool.PENCIL to R.drawable.ic_pencil, Tool.HIGHLIGHTER to R.drawable.ic_brush)
@@ -634,7 +637,11 @@ class MainActivity : Activity() {
             setPadding(px(6), px(6), px(6), px(6))
             visibility = View.GONE
             addView(TextView(context).apply { text = "Auswahl"; setTextColor(MUTED); textSize = 14f; setPadding(px(10), 0, px(6), 0) })
-            addView(iconButton(R.drawable.ic_copy, "Duplizieren") { view.duplicateSelection() })
+            addView(iconButton(R.drawable.ic_copy, "Kopieren") {
+                view.selectionContent().let { (s, i) -> Clip.nb = nb.id; Clip.strokes = s; Clip.items = i }
+                note("Kopiert: in jedem Notizbuch über „Einfügen“ einfügen")
+            })
+            addView(iconButton(R.drawable.ic_duplicate, "Duplizieren") { view.duplicateSelection() })
             if (moveBtn != null) addView(moveBtn)
             addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
             addView(TextView(context).apply { text = "Farbe antippen: umfärben"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
@@ -660,6 +667,7 @@ class MainActivity : Activity() {
                     show()
                 }
             },
+            Action(R.drawable.ic_clipboard, "Einfügen") { paste(nb, view) },
             Action(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") },
             Action(R.drawable.ic_file, if (nb.canvas) "Papier" else "Papier und Vorlagen") { choosePaper(nb) },
         )
@@ -1276,6 +1284,24 @@ class MainActivity : Activity() {
     }
 
     /** A short message as a floating card below the toolbar (window animation like the dialog cards). */
+    /** Pastes [Clip] into the page in view; pictures from another notebook get a copy of their file here. */
+    private fun paste(nb: Notebook, view: NoteView) {
+        if (Clip.strokes.isEmpty() && Clip.items.isEmpty()) { note("Nichts kopiert: mit dem Lasso auswählen, dann „Kopieren“"); return }
+        // ponytail: copies picture files on the UI thread (≤2048 px JPEGs, fast); move to the store's thread if it stutters.
+        var next = System.currentTimeMillis()
+        val items = Clip.items.mapNotNull { item ->
+            if (item !is ImageItem || Clip.nb == nb.id) return@mapNotNull item
+            val src = store.imgFile(Clip.nb, item.file)
+            if (!src.exists()) return@mapNotNull null // source notebook deleted meanwhile
+            var dst: java.io.File
+            do { dst = store.imgFile(nb.id, "${next++}.jpg") } while (dst.exists())
+            dst.parentFile?.mkdirs()
+            runCatching { src.copyTo(dst) }.getOrNull() ?: return@mapNotNull null
+            ImageItem(item.left, item.top, item.right, item.bottom, dst.name, item.rotation)
+        }
+        view.paste(Clip.strokes, items)
+    }
+
     private fun note(text: String, long: Boolean = false) {
         if (isFinishing || isDestroyed) return
         ui.removeCallbacks(hideNote)

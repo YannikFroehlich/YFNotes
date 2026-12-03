@@ -16,11 +16,12 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Lineal:** Lineal-Symbol blendet es ein. Mit einem Finger verschieben, mit zwei Fingern drehen (rastet bei 0/45/90° ein). Setzt der Stift nah an einer Kante an, wird der Strich gerade an der Kante entlang gezogen. Die Striche in mm passen zum Zoom.
 - **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Bleistift (Druck macht ihn dunkler), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
 - **Formen:** Stift am Ende eines Strichs kurz liegen lassen: aus einer krakeligen Linie, einem Kreis oder Rechteck wird eine saubere Form.
-- **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.
+- **Lasso:** Geschriebenes, Texte und Bilder umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen (Texte bleiben waagerecht), eine Farbe oben antippen = umfärben (Schrift und Texte); unten Kopieren, Duplizieren und Löschen.
+- **Kopieren und Einfügen:** In der Lasso-Auswahl „Kopieren“, dann in einem beliebigen Notizbuch „Einfügen“ (Leiste oder „…“-Menü): landet mittig auf der Seite im Bild und bleibt ausgewählt. Bilder werden ins Ziel-Notizbuch kopiert. Die Zwischenablage gilt, solange die App läuft.
 - **Text und Bilder:** Werkzeug „T“ wählen und auf die Seite tippen: getippter Text in der Stiftfarbe, Größe nach der gewählten Stärke. Mit „T“ aktiv lassen sich Texte und Bilder verschieben (ziehen) und am blauen Punkt vergrößern; Antippen bearbeitet einen Text oder entfernt ein Bild. Das Bild-Symbol fügt ein Bild aus der Galerie oder den Dateien ein (verkleinert auf höchstens 2048 Pixel). Handschrift liegt immer über Text und Bildern.
 - **Radierer:** löscht ganze Striche. Den aktiven Radierer nochmal antippen: radiert nur den Bereich unter dem Stift (kleiner Punkt am Symbol); nochmal antippen: wieder ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
 - **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen. Ohne Stift (Handy) schreibt der Finger; das Hand-Symbol schaltet um auf „Finger scrollt nur“ (bleibt gespeichert).
-- **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
+- **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Seiten anhängen, einfügen, verschieben und löschen lässt sich rückgängig machen. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
 - **Endlose Leinwand:** eine Fläche ohne Rand, in alle Richtungen scrollen, weiter herauszoomen als bei Seiten. Als PDF geteilt wird eine Seite, so groß wie das Geschriebene.
 - **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
 - **Sync mit yfsrv1:** „…“ → „Sync einrichten“, Adresse des Sync-Dienstes eintragen (Standard `http://192.168.178.175:8097`). Danach gleicht die App beim Öffnen der Bibliothek ab (höchstens alle 30 s, über „Sync …“ sofort). Nur im Heimnetz oder über das FritzBox-VPN erreichbar. Geänderte Notizbücher werden hoch- oder heruntergeladen; wurde eines auf zwei Geräten geändert, bleibt die eigene Version und die andere kommt als „(Konflikt)“-Kopie dazu. Gelöschte Notizbücher landen auf dem Server im Papierkorb (`data/trash/`).
@@ -31,13 +32,12 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 
 ## Bekannte Grenzen
 
-- Seiten einfügen, verschieben und löschen lässt sich nicht rückgängig machen (Löschen fragt vorher).
 - Der Bleistift hat noch keine Körnung und reagiert nicht auf Neigung.
 - Keine Bewegungsvorhersage beim Schreiben; ob die Latenz reicht, zeigt der Test auf dem Tablet.
 - Die Art (Seiten oder Leinwand) wird beim Anlegen festgelegt und lässt sich nicht umstellen. PDFs lassen sich nur als Seiten-Notizbuch importieren.
 - Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“ oder Sync einrichten.
 - Sync gleicht ganze Notizbücher ab, nicht einzelne Striche: Wird dasselbe Notizbuch auf zwei Geräten geändert, entsteht eine Konflikt-Kopie statt einer Zusammenführung. Das gerade offene Notizbuch wird erst beim nächsten Sync abgeglichen.
-- Text und Bilder lassen sich nicht mit dem Lasso auswählen und nicht drehen; der Radierer löscht sie nicht (dafür antippen).
+- Texte lassen sich nicht drehen; der Radierer löscht Texte und Bilder nicht (dafür antippen oder Lasso → Löschen).
 - Der Sync-Dienst hat keinen Login: Jedes Gerät im Heimnetz kann die Notizen lesen und schreiben.
 - PDF-Hintergründe: beim Hineinzoomen ist der sichtbare Teil kurz weich, bis er nach einer kurzen Pause scharf nachgerendert ist. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
 - Große PDFs (getestet mit 300 Seiten im Emulator): Beim schnellen Scrollen erscheinen die PDF-Seiten mit kurzer Verzögerung. Auf dem Tablet noch nicht gemessen.

@@ -120,6 +120,8 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Vorlage pro Seite (`papers` in `notebook.json`)
 - [x] Notizbuch duplizieren (mit Inhalt oder leer als Vorlage)
 - [x] Schnellnotiz (Schnelleinstellungs-Kachel und App-Shortcut, Notizbuch „Eingang“)
+- [x] Lasso erfasst auch Texte; Kopieren und Einfügen zwischen Notizbüchern
+- [x] Rückgängig für Seiten einfügen, verschieben, löschen
 
 ## 10. Risiken und offene Punkte
 
