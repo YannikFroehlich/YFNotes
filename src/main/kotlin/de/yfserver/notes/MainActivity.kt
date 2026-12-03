@@ -38,6 +38,8 @@ private const val PICK_PDF = 1
 private const val PICK_IMAGE = 4
 private val TEXT_SIZES = floatArrayOf(18f, 26f, 40f) // page units (4.5, 6.5, 10 mm), by pen size
 private const val MAX_FAVORITES = 8
+/** Quick settings tile and launcher shortcut: open the "Eingang" notebook on a fresh page. */
+const val ACTION_QUICK_NOTE = "de.yfserver.notes.QUICK_NOTE"
 private val TOOL_NAMES = mapOf(Tool.PEN to "Füller", Tool.BALLPOINT to "Kugelschreiber", Tool.PENCIL to "Bleistift", Tool.HIGHLIGHTER to "Textmarker")
 private val TOOL_ICONS = mapOf(Tool.PEN to R.drawable.ic_feather, Tool.BALLPOINT to R.drawable.ic_pen, Tool.PENCIL to R.drawable.ic_pencil, Tool.HIGHLIGHTER to R.drawable.ic_brush)
 private const val BACKUP_TO = 2
@@ -77,6 +79,41 @@ class MainActivity : Activity() {
         // Debug builds check the shape recognizer once (Shapes.selfTest throws if a threshold change broke it).
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) Shapes.selfTest()
         showLibrary()
+        // Cold start from the tile: the editor (with its low-latency surface) only after the first frame is on screen,
+        // otherwise the start never leaves the splash screen.
+        if (intent?.action == ACTION_QUICK_NOTE) window.decorView.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                ui.post { quickNote() }
+                return true
+            }
+        })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_QUICK_NOTE) quickNote()
+    }
+
+    /** Opens the inbox notebook ("Eingang", made on first use) at an empty page at its end. */
+    private fun quickNote() {
+        ui.removeCallbacks(autosave)
+        open?.let { store.save(it) }
+        fun show(nb: Notebook) {
+            store.loaded(nb)
+            showEditor(nb)
+            val view = noteView ?: return
+            view.post {
+                val last = nb.pages.last()
+                if (last.strokes.isNotEmpty() || last.items.isNotEmpty() || last.pdf != null) view.addPage()
+                view.showPage(nb.pages.size - 1)
+            }
+        }
+        fun create() = store.create("Eingang", Paper.LINED, false).also { prefs.edit().putLong("inbox_id", it.id).apply() }
+        val id = prefs.getLong("inbox_id", 0L)
+        if (id == 0L || !store.dir(id).exists()) show(create())
+        else store.load(id) { nb -> ui.post { show(nb ?: create()) } }
     }
 
     override fun onPause() {
@@ -276,6 +313,7 @@ class MainActivity : Activity() {
                     store.setPinned(info.id, !info.pinned) { ui.post { showLibrary(sync = false) } }; true
                 }
                 menu.add("Umbenennen").setOnMenuItemClickListener { rename(info); true }
+                menu.add("Duplizieren …").setOnMenuItemClickListener { duplicate(info); true }
                 menu.add("In Ordner …").setOnMenuItemClickListener { chooseFolder(info); true }
                 menu.add("Tags …").setOnMenuItemClickListener { editTags(info); true }
                 menu.add("Löschen").setOnMenuItemClickListener { confirmDelete(info); true }
@@ -377,6 +415,20 @@ class MainActivity : Activity() {
             .setPositiveButton("OK") { _, _ ->
                 store.setTags(info.id, field.text.split(',')) { ui.post { showLibrary(sync = false) } }
             }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    /** Copy with everything, or as an empty template (same pages, papers and PDFs, nothing written). */
+    private fun duplicate(info: NotebookInfo) {
+        val name = EditText(this).apply { setText("${info.name} (Kopie)"); setSelectAllOnFocus(true); isSingleLine = true }
+        fun go(keep: Boolean) = store.duplicate(info.id, name.text.toString().trim().ifEmpty { info.name }, keep) { id -> ui.post {
+            if (id == null) toast("Duplizieren fehlgeschlagen") else { note(if (keep) "Kopie angelegt" else "Leere Kopie angelegt"); showLibrary(sync = false) }
+        } }
+        AlertDialog.Builder(this).setTitle("„${info.name}“ duplizieren")
+            .setMessage("„Leer“ übernimmt Seiten, Papier, Vorlagen, PDF-Hintergründe und Lesezeichen, aber nichts Geschriebenes: zum Beispiel für einen Wochenplan jede Woche neu.")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(name) })
+            .setPositiveButton("Mit Inhalt") { _, _ -> go(true) }
+            .setNeutralButton("Leer (als Vorlage)") { _, _ -> go(false) }
             .setNegativeButton("Abbrechen", null).show()
     }
 

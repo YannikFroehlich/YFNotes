@@ -206,6 +206,30 @@ class Store(context: Context) {
         done()
     }
 
+    /**
+     * Copy of a notebook under a new id. keepContent = false: the same pages, papers, PDF backgrounds and bookmarks,
+     * but no writing, text or pictures (a weekly planner used again). done(null) on failure.
+     */
+    fun duplicate(id: Long, name: String, keepContent: Boolean, done: (Long?) -> Unit) = queue.execute {
+        val newId = System.currentTimeMillis()
+        val to = dir(newId)
+        try {
+            dir(id).copyRecursively(to)
+            if (!keepContent) File(to, "img").deleteRecursively()
+            val nb = read(newId)
+            nb.name = name
+            nb.modified = System.currentTimeMillis()
+            nb.pinned = false
+            if (!keepContent) nb.pages.forEach { it.strokes.clear(); it.items.clear() }
+            write(snapshot(nb, onlyChanged = false))
+            done(newId)
+        } catch (e: Throwable) {
+            Log.w("Store", "duplicate $id failed: $e")
+            to.deleteRecursively()
+            done(null)
+        }
+    }
+
     fun delete(id: Long, done: () -> Unit) = queue.execute {
         dir(id).deleteRecursively()
         done()
