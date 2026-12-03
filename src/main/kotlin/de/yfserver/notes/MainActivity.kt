@@ -1232,25 +1232,133 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** Paper or template: for the whole notebook, or (several pages) only for the page in view. */
+    /** Visual paper & template picker with live miniature previews and paper color swatches (white, cream, vintage, dark). */
     private fun choosePaper(nb: Notebook) {
         val view = noteView ?: return
         val all = if (nb.canvas) Paper.entries.take(Paper.PATTERNS) else Paper.entries
         val at = if (nb.canvas) 0 else view.currentPage() - 1
         val page = nb.pages[at]
-        var pick = all.indexOf(nb.paperOf(page)).coerceAtLeast(0)
+        var pickedPaper = nb.paperOf(page)
+        var pickedColor = nb.paperColorOf(page)
+        val previewInk = Ink()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), px(8), px(20), px(8))
+        }
+        val refreshersLocal = ArrayList<() -> Unit>()
+
+        // ---- Paper color swatches ----
+        root.addView(TextView(this).apply {
+            text = "Papierfarbe"; setTextColor(ACCENT); textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, px(4), 0, px(8))
+        })
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (pc in PaperColor.entries) {
+            val swatch = View(this)
+            val label = TextView(this).apply {
+                text = pc.label; textSize = 12f; gravity = Gravity.CENTER
+                setPadding(0, px(5), 0, 0)
+            }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(px(8), px(8), px(8), px(8))
+                springy(0.95f)
+                addView(swatch, LinearLayout.LayoutParams(px(40), px(40)))
+                addView(label)
+                setOnClickListener {
+                    pickedColor = pc
+                    refreshersLocal.forEach { it() }
+                }
+            }
+            refreshersLocal += {
+                val on = pickedColor == pc
+                swatch.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(pc.bg)
+                    setStroke(px(if (on) 3 else 1), if (on) ACCENT else BORDER)
+                }
+                item.background = if (on) rounded(RAISED, px(12), ACCENT) else rounded(SURFACE, px(12), BORDER)
+                label.setTextColor(if (on) ACCENT else TEXT)
+            }
+            colorRow.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = px(8)
+            })
+        }
+        root.addView(colorRow)
+
+        // ---- Visual paper/template preview grid ----
+        root.addView(TextView(this).apply {
+            text = if (nb.canvas) "Muster" else "Papier & Vorlage"; setTextColor(ACCENT); textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, px(16), 0, px(8))
+        })
+        val cols = if (resources.configuration.screenWidthDp >= 560) 4 else 2
+        val grid = GridLayout(this).apply { columnCount = cols }
+        val cardW = px(if (cols == 4) 104 else 120)
+        val cardH = (cardW * PAGE_H / PAGE_W).toInt()
+        for (p in all) {
+            val preview = object : View(this) {
+                override fun onDraw(c: android.graphics.Canvas) {
+                    val s = width / PAGE_W
+                    c.scale(s, s)
+                    previewInk.drawPaper(c, p, pickedColor)
+                }
+            }.apply {
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, px(6).toFloat())
+                }
+            }
+            val label = TextView(this).apply {
+                text = PAPER_NAMES.getValue(p); textSize = 12.5f; gravity = Gravity.CENTER
+                setPadding(0, px(5), 0, 0); maxLines = 1
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(px(6), px(6), px(6), px(6))
+                springy(0.95f)
+                addView(preview, LinearLayout.LayoutParams(cardW, cardH))
+                addView(label)
+                setOnClickListener {
+                    pickedPaper = p
+                    refreshersLocal.forEach { it() }
+                }
+            }
+            refreshersLocal += {
+                val on = pickedPaper == p
+                card.background = if (on) rounded(RAISED, px(10), ACCENT) else rounded(SURFACE, px(10), BORDER)
+                label.setTextColor(if (on) ACCENT else TEXT)
+                preview.invalidate()
+            }
+            grid.addView(card, GridLayout.LayoutParams().apply { setMargins(px(4), px(4), px(4), px(4)) })
+        }
+        root.addView(grid)
+        refreshersLocal.forEach { it() }
+
         fun apply(onlyPage: Boolean) {
-            if (onlyPage) { page.paper = all[pick].takeIf { it != nb.paper }; page.version++ }
-            else { nb.paper = all[pick]; nb.pages.forEach { it.paper = null; it.version++ } } // pages and thumbnail are written again
+            if (onlyPage) {
+                page.paper = pickedPaper.takeIf { it != nb.paper }
+                page.paperColor = pickedColor.takeIf { it != nb.paperColor }
+                page.version++
+            } else {
+                nb.paper = pickedPaper
+                nb.paperColor = pickedColor
+                nb.pages.forEach { it.paper = null; it.paperColor = null; it.version++ }
+            }
             nb.modified = System.currentTimeMillis()
             view.paperChanged()
             store.save(nb)
         }
-        val b = AlertDialog.Builder(this).setTitle(if (nb.canvas) "Papier" else "Papier und Vorlagen")
-            .setSingleChoiceItems(all.map { PAPER_NAMES[it] }.toTypedArray(), pick) { _, i -> pick = i }
+        val b = AlertDialog.Builder(this)
+            .setTitle(if (nb.canvas) "Papier & Farbe" else "Papier, Farbe & Vorlagen")
+            .setView(ScrollView(this).apply { addView(root) })
             .setNegativeButton("Abbrechen", null)
         if (nb.pages.size > 1) b.setPositiveButton("Alle Seiten") { _, _ -> apply(false) }.setNeutralButton("Nur Seite ${at + 1}") { _, _ -> apply(true) }
-        else b.setPositiveButton("OK") { _, _ -> apply(false) }
+        else b.setPositiveButton("Übernehmen") { _, _ -> apply(false) }
         b.show()
     }
 
@@ -1318,21 +1426,54 @@ class MainActivity : Activity() {
     private fun settingsDialog() {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(22), px(8), px(22), px(12))
+            setPadding(px(18), px(6), px(18), px(12))
         }
         val refreshAll = ArrayList<() -> Unit>()
+        var currentCard: LinearLayout? = null
+        var cardRows = 0
 
-        fun section(title: String, first: Boolean = false) {
-            list.addView(TextView(this).apply {
-                text = title
-                setTextColor(ACCENT)
-                textSize = 13f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                setPadding(0, if (first) px(4) else px(18), 0, px(6))
+        fun section(title: String, icon: Int, first: Boolean = false) {
+            list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(4), if (first) px(4) else px(16), px(4), px(6))
+                addView(ImageView(context).apply {
+                    setImageResource(icon)
+                    imageTintList = ColorStateList.valueOf(ACCENT)
+                }, LinearLayout.LayoutParams(px(16), px(16)).apply { marginEnd = px(8) })
+                addView(TextView(context).apply {
+                    text = title
+                    setTextColor(ACCENT)
+                    textSize = 13f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                })
             })
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(RAISED, px(14), BORDER)
+                setPadding(px(14), px(4), px(14), px(4))
+            }
+            list.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            currentCard = card
+            cardRows = 0
         }
 
-        fun toggle(title: String, desc: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+        fun cardDivider() {
+            if (cardRows > 0) currentCard?.addView(View(this).apply { setBackgroundColor(BORDER); alpha = 0.6f },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(1)))
+            cardRows++
+        }
+
+        fun iconBadge(icon: Int) = FrameLayout(this).apply {
+            background = rounded(SURFACE, px(9), BORDER)
+            addView(ImageView(context).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(getColor(R.color.icon))
+            }, FrameLayout.LayoutParams(px(17), px(17), Gravity.CENTER))
+        }
+
+        fun toggle(icon: Int, title: String, desc: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+            cardDivider()
             val sw = android.widget.Switch(this).apply {
                 isChecked = get()
                 thumbTintList = ColorStateList(
@@ -1353,35 +1494,49 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, px(8), 0, px(8))
+                setPadding(0, px(10), 0, px(10))
+                addView(iconBadge(icon), LinearLayout.LayoutParams(px(32), px(32)).apply { marginEnd = px(12) })
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(TextView(context).apply { text = title; setTextColor(TEXT); textSize = 15f })
-                    addView(TextView(context).apply { text = desc; setTextColor(MUTED); textSize = 12.5f })
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(12) })
+                    addView(TextView(context).apply { text = title; setTextColor(TEXT); textSize = 14.5f })
+                    addView(TextView(context).apply { text = desc; setTextColor(MUTED); textSize = 12f })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(10) })
                 addView(sw)
                 setOnClickListener { sw.toggle() }
             }
-            list.addView(row)
+            currentCard?.addView(row)
         }
 
-        fun <T> choice(title: String, desc: String, items: List<Pair<String, T>>, get: () -> T, set: (T) -> Unit, onPick: () -> Unit = {}) {
-            list.addView(TextView(this).apply { text = title; setTextColor(TEXT); textSize = 15f; setPadding(0, px(10), 0, 0) })
-            list.addView(TextView(this).apply { text = desc; setTextColor(MUTED); textSize = 12.5f; setPadding(0, 0, 0, px(6)) })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun <T> choice(icon: Int, title: String, desc: String, items: List<Pair<String, T>>, get: () -> T, set: (T) -> Unit, onPick: () -> Unit = {}) {
+            cardDivider()
+            val block = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, px(10), 0, px(10))
+            }
+            block.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(iconBadge(icon), LinearLayout.LayoutParams(px(32), px(32)).apply { marginEnd = px(12) })
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(context).apply { text = title; setTextColor(TEXT); textSize = 14.5f })
+                    addView(TextView(context).apply { text = desc; setTextColor(MUTED); textSize = 12f })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(44), px(8), 0, 0) }
             val buttons = ArrayList<TextView>()
             fun paint() {
                 val cur = get()
                 for ((i, btn) in buttons.withIndex()) {
                     val on = items[i].second == cur
-                    btn.background = rounded(if (on) ACCENT else RAISED, px(14))
+                    btn.background = rounded(if (on) ACCENT else SURFACE, px(12), if (on) null else BORDER)
                     btn.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
                 }
             }
             for ((label, value) in items) {
                 val chip = TextView(this).apply {
-                    text = label; textSize = 13.5f
-                    setPadding(px(12), px(7), px(12), px(7))
+                    text = label; textSize = 13f
+                    setPadding(px(11), px(6), px(11), px(6))
                     setOnClickListener {
                         set(value)
                         onPick()
@@ -1390,36 +1545,38 @@ class MainActivity : Activity() {
                     }
                 }
                 buttons += chip
-                row.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
+                row.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(6) })
             }
             refreshAll += { paint() }
-            list.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(4) })
+            block.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            currentCard?.addView(block)
         }
 
-        section("Stift & Eingabe", first = true)
+        section("Stift & Eingabe", R.drawable.ic_pen, first = true)
         toggle(
+            R.drawable.ic_hand,
             "Nur mit Stift (S Pen) schreiben",
-            "Finger scrollen und zoomen immer – kein versehentliches Zeichnen mit dem Finger.",
+            "Finger scrollen und zoomen immer – kein versehentliches Zeichnen.",
             { settings.fingerScrolls },
             { settings.fingerScrolls = it },
         )
         toggle(
+            R.drawable.ic_feather,
             "Bewegungsvorhersage",
-            "Berechnet die nächste Stiftposition voraus, um Latenz beim Schreiben zu verringern.",
+            "Berechnet die nächste Stiftposition voraus für geringere Latenz.",
             { settings.motionPrediction },
             { settings.motionPrediction = it },
         )
         choice(
-            "S-Pen-Seitentaste (kurzer Klick beim Schweben)",
+            R.drawable.ic_pen,
+            "S-Pen-Seitentaste (Klick beim Schweben)",
             "Gedrückt halten beim Schreiben radiert immer.",
             PenButtonAction.entries.map { it.label to it },
             { settings.penButtonAction },
             { settings.penButtonAction = it },
         )
         choice(
+            R.drawable.ic_pencil,
             "Druck-Glättung",
             "Wie stark die Strichstärke auf Druckänderungen reagiert.",
             listOf("Direkt" to 0.1f, "Standard" to 0.4f, "Weich" to 0.7f),
@@ -1427,33 +1584,38 @@ class MainActivity : Activity() {
             { settings.pressureSmoothing = it },
         )
         toggle(
-            "2-/3-Finger-Tippen (Rückgängig / Wiederholen)",
-            "Kurzes Tippen mit zwei Fingern macht rückgängig, mit drei Fingern wiederholt.",
+            R.drawable.ic_undo,
+            "2-/3-Finger-Tippen",
+            "Zwei Finger = Rückgängig, drei Finger = Wiederholen.",
             { settings.fingerTapUndo },
             { settings.fingerTapUndo = it },
         )
 
-        section("Zeichnen & Werkzeuge")
+        section("Zeichnen & Werkzeuge", R.drawable.ic_brush)
         toggle(
+            R.drawable.ic_feather,
             "Anti-Aliasing (Kantenglättung)",
             "Glättet pixelige Kanten an Strichen für sauberere Schrift.",
             { settings.antiAliasing },
             { settings.antiAliasing = it },
         )
         choice(
+            R.drawable.ic_brush,
             "Live-Strichglättung (Monoline)",
-            "Rundet Linien live beim Schreiben ab (wie YFPaint Monoline; „Aus“ = direkt am Stift).",
+            "Rundet Linien live beim Schreiben ab (wie YFPaint Monoline).",
             SmoothLevel.entries.map { it.label to it },
             { settings.smoothLevel },
             { settings.smoothLevel = it },
         )
         toggle(
+            R.drawable.ic_lasso,
             "Automatische Formerkennung",
-            "Stift am Strichende kurz halten für gerade Linien, Pfeile, Kreise, Rechtecke und Dreiecke.",
+            "Stift am Strichende kurz halten für Linien, Pfeile, Kreise & Rechtecke.",
             { settings.shapeRecognition },
             { settings.shapeRecognition = it },
         )
         choice(
+            R.drawable.ic_lasso,
             "Haltezeit für Formen",
             "Wie lange der Stift am Strichende ruhen muss.",
             listOf("Kurz (400 ms)" to 400L, "Standard (600 ms)" to 600L, "Lang (900 ms)" to 900L),
@@ -1461,6 +1623,7 @@ class MainActivity : Activity() {
             { settings.shapeHoldMs = it },
         )
         choice(
+            R.drawable.ic_eraser,
             "Radierer-Modus (Standard)",
             "Ganze Striche entfernen oder nur den Bereich unter dem Stift.",
             listOf("Ganze Striche" to false, "Bereich" to true),
@@ -1469,6 +1632,7 @@ class MainActivity : Activity() {
             onPick = { noteView?.partialErase = settings.defaultPartialErase },
         )
         choice(
+            R.drawable.ic_eraser,
             "Radierer-Größe",
             "Durchmesser des Radierers auf dem Bildschirm.",
             listOf("Klein" to 10f, "Mittel" to 14f, "Groß" to 22f),
@@ -1476,20 +1640,23 @@ class MainActivity : Activity() {
             { settings.eraserRadiusDp = it },
         )
         toggle(
+            R.drawable.ic_eraser,
             "Radierer-Kreis anzeigen",
             "Zeigt beim Radieren den blauen Umriss des Radierers.",
             { settings.showEraserCursor },
             { settings.showEraserCursor = it },
         )
         toggle(
+            R.drawable.ic_ruler,
             "Lineal-Winkel einrasten",
             "Rastet beim Drehen magnetisch bei 0°, 45° und 90° ein.",
             { settings.rulerSnap },
             { settings.rulerSnap = it },
         )
 
-        section("Neue Notizbücher & Anzeige")
+        section("Neue Notizbücher & Anzeige", R.drawable.ic_file)
         choice(
+            R.drawable.ic_pages,
             "Standard-Art",
             "Vorauswahl beim Anlegen neuer Notizbücher.",
             listOf("Seiten (A4)" to false, "Endlose Leinwand" to true),
@@ -1497,6 +1664,7 @@ class MainActivity : Activity() {
             { settings.defaultCanvas = it },
         )
         choice(
+            R.drawable.ic_file,
             "Standard-Papier",
             "Vorauswahl für das Papier neuer Notizbücher.",
             Paper.entries.take(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) to it },
@@ -1504,21 +1672,30 @@ class MainActivity : Activity() {
             { settings.defaultPaper = it },
         )
         toggle(
+            R.drawable.ic_settings,
             "Bildschirm im Editor wach halten",
             "Verhindert automatisches Abdunkeln beim Lesen oder Mitschreiben.",
             { settings.keepScreenOn },
             { settings.keepScreenOn = it },
         )
 
-        section("Sync")
-        val syncRow = TextView(this).apply {
-            text = if (syncUrl.isEmpty()) "Sync mit yfsrv1 einrichten …" else "Sync: $syncUrl"
-            setTextColor(ACCENT); textSize = 14.5f
-            background = rounded(RAISED, px(12))
-            setPadding(px(14), px(10), px(14), px(10))
+        section("Sync", R.drawable.ic_upload)
+        val syncRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(10), 0, px(10))
+            addView(iconBadge(R.drawable.ic_upload), LinearLayout.LayoutParams(px(32), px(32)).apply { marginEnd = px(12) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply {
+                    text = if (syncUrl.isEmpty()) "Sync mit yfsrv1 einrichten …" else "Sync mit yfsrv1"
+                    setTextColor(ACCENT); textSize = 14.5f
+                })
+                if (syncUrl.isNotEmpty()) addView(TextView(context).apply { text = syncUrl; setTextColor(MUTED); textSize = 12f })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             setOnClickListener { syncSettings() }
         }
-        list.addView(syncRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+        currentCard?.addView(syncRow)
 
         refreshAll.forEach { it() }
         AlertDialog.Builder(this)

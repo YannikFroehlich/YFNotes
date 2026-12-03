@@ -56,7 +56,11 @@ class Ink {
 
     var strokeSmoothing = true
 
-    fun drawPaper(c: Canvas, paper: Paper) {
+    fun drawPaper(c: Canvas, paper: Paper, paperColor: PaperColor = PaperColor.CREAM) {
+        paperPaint.color = paperColor.bg
+        linePaint.color = paperColor.line
+        framePaint.color = paperColor.frame
+        labelPaint.color = paperColor.frame
         c.drawRect(0f, 0f, PAGE_W, PAGE_H, paperPaint)
         when (paper) {
             Paper.BLANK -> {}
@@ -136,7 +140,8 @@ class Ink {
      * Endless canvas: the paper's lines over (l, t, r, b) on a grid anchored at 0, so neighbouring tiles line up.
      * No fill and no margins (the paper color is drawn once under all tiles).
      */
-    fun drawPattern(c: Canvas, paper: Paper, l: Float, t: Float, r: Float, b: Float) {
+    fun drawPattern(c: Canvas, paper: Paper, l: Float, t: Float, r: Float, b: Float, paperColor: PaperColor = PaperColor.CREAM) {
+        linePaint.color = paperColor.line
         val step = if (paper == Paper.LINED) LINE_SPACING else GRID_SPACING
         val x0 = ceil(l / step) * step
         val y0 = ceil(t / step) * step
@@ -163,8 +168,8 @@ class Ink {
     var images: (String) -> android.graphics.Bitmap? = { null }
     private val imagePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
-    /** Items, then the strokes over them. */
-    fun drawContent(c: Canvas, strokes: List<Stroke>, items: List<Item>) {
+    /** Items, then the strokes over them. On dark paper, pure black strokes auto-invert to off-white for readability. */
+    fun drawContent(c: Canvas, strokes: List<Stroke>, items: List<Item>, darkPaper: Boolean = false) {
         for (i in items) when (i) {
             is TextItem -> { c.save(); c.translate(i.x, i.y); i.layout.draw(c); c.restore() }
             is ImageItem -> images(i.file)?.let { bmp ->
@@ -177,16 +182,19 @@ class Ink {
                 } else c.drawBitmap(bmp, null, b, imagePaint)
             }
         }
-        drawStrokes(c, strokes)
+        drawStrokes(c, strokes, darkPaper)
     }
 
     /** All strokes of a page: highlighters first (under the ink), then the rest in order. */
-    fun drawStrokes(c: Canvas, strokes: List<Stroke>) {
-        for (s in strokes) if (s.tool == Tool.HIGHLIGHTER) draw(c, s)
-        for (s in strokes) if (s.tool != Tool.HIGHLIGHTER) draw(c, s)
+    fun drawStrokes(c: Canvas, strokes: List<Stroke>, darkPaper: Boolean = false) {
+        for (s in strokes) if (s.tool == Tool.HIGHLIGHTER) draw(c, s, darkPaper)
+        for (s in strokes) if (s.tool != Tool.HIGHLIGHTER) draw(c, s, darkPaper)
     }
 
-    fun draw(c: Canvas, s: Stroke) = drawRange(c, s.tool, s.color, s.width, s.pts, 0, s.count, s.tilts)
+    fun draw(c: Canvas, s: Stroke, darkPaper: Boolean = false): Unit {
+        val col = if (darkPaper && s.color == COLORS[0]) DARK_INK else s.color
+        drawRange(c, s.tool, col, s.width, s.pts, 0, s.count, s.tilts)
+    }
 
     /**
      * Draws points [from, to) of a stroke given as raw values (the live stroke is not a [Stroke] yet). For ink the
@@ -365,6 +373,7 @@ class Ink {
 
     companion object {
     const val PAPER = 0xFFFDFDFB.toInt()
+    const val DARK_INK = 0xFFECECEE.toInt()
     private const val LINE = 0x33607D8B
     private const val FRAME = 0x77607D8B
     private val WEEK_DAYS = arrayOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag", "Notizen")

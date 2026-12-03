@@ -115,6 +115,7 @@ class Store(context: Context) {
         val ids = j.getJSONArray("pages")
         val pdf = j.optJSONObject("pdf")
         val papers = j.optJSONObject("papers")
+        val paperColors = j.optJSONObject("paperColors")
         val marks = j.optJSONObject("bookmarks")
         val pages = MutableList(ids.length()) { i ->
             val pid = ids.getLong(i)
@@ -127,11 +128,13 @@ class Store(context: Context) {
                     p.pdfPage = ref.optInt("page")
                 }
                 p.paper = papers?.optString(pid.toString())?.let { n -> Paper.entries.firstOrNull { it.name == n } }
+                p.paperColor = paperColors?.optString(pid.toString())?.let { n -> PaperColor.entries.firstOrNull { it.name == n } }
                 p.bookmark = marks?.optString(pid.toString(), "")?.trim()?.take(MAX_BOOKMARK)?.ifEmpty { null }
             }
         }
         return Notebook(id, j.getString("name"), paperOf(j), pages, j.optBoolean("canvas")).also {
             it.modified = j.optLong("modified"); it.folder = folderOf(j); it.tags = tagsOf(j); it.pinned = j.optBoolean("pinned")
+            it.paperColor = PaperColor.entries.firstOrNull { c -> c.name == j.optString("paperColor") } ?: PaperColor.CREAM
         }
     }
 
@@ -140,7 +143,7 @@ class Store(context: Context) {
 
     /** What a save writes, taken on the UI thread. Strokes are immutable, list copies are enough. */
     private class Snapshot(
-        val id: Long, val meta: String, val paper: Paper, val canvas: Boolean,
+        val id: Long, val meta: String, val paper: Paper, val paperColor: PaperColor, val canvas: Boolean,
         val changed: List<Triple<Long, List<Stroke>, List<Item>>>, val keep: Set<String>,
         val first: Page?, val firstStrokes: List<Stroke>, val firstItems: List<Item>, val firstChanged: Boolean,
     )
@@ -149,10 +152,12 @@ class Store(context: Context) {
         val pdf = JSONObject()
         for (p in nb.pages) p.pdf?.let { pdf.put(p.id.toString(), JSONObject().put("file", it).put("page", p.pdfPage)) }
         val papers = JSONObject().also { j -> for (p in nb.pages) p.paper?.let { j.put(p.id.toString(), it.name) } }
+        val paperColors = JSONObject().also { j -> for (p in nb.pages) p.paperColor?.let { j.put(p.id.toString(), it.name) } }
         val marks = JSONObject().also { j -> for (p in nb.pages) p.bookmark?.let { j.put(p.id.toString(), it) } }
         val meta = JSONObject()
             .put("name", nb.name)
             .put("paper", nb.paper.name)
+            .put("paperColor", nb.paperColor.name)
             .put("canvas", nb.canvas)
             .put("modified", nb.modified)
             .put("folder", nb.folder)
@@ -161,11 +166,12 @@ class Store(context: Context) {
             .put("pages", JSONArray(nb.pages.map { it.id }))
             .put("pdf", pdf)
             .put("papers", papers)
+            .put("paperColors", paperColors)
             .put("bookmarks", marks)
             .toString()
         val changed = nb.pages.filter { !onlyChanged || saved[it.id] != it.version }.map { Triple(it.id, it.strokes.toList(), it.items.toList()) }
         val first = nb.pages.firstOrNull()
-        return Snapshot(nb.id, meta, first?.let { nb.paperOf(it) } ?: nb.paper, nb.canvas, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
+        return Snapshot(nb.id, meta, first?.let { nb.paperOf(it) } ?: nb.paper, first?.let { nb.paperColorOf(it) } ?: nb.paperColor, nb.canvas, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
             first, first?.strokes?.toList().orEmpty(), first?.items?.toList().orEmpty(), changed.any { it.first == first?.id })
     }
 
@@ -313,6 +319,8 @@ class Store(context: Context) {
         val items = nb.pages.map { it.items.toList() }
         val paper = nb.paper
         val papers = nb.pages.map { nb.paperOf(it) }
+        val paperColor = nb.paperColor
+        val paperColors = nb.pages.map { nb.paperColorOf(it) }
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
@@ -326,16 +334,17 @@ class Store(context: Context) {
                     val a = canvasArea(strokes, items[0])
                     val f = minOf(pw / PAGE_W, MAX_PDF_PT / a.width(), MAX_PDF_PT / a.height()) // A4 scale, PDF size limit
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(ceil(a.width() * f).toInt(), ceil(a.height() * f).toInt(), 1).create())
-                    drawCanvasArea(page.canvas, f, a, paper, strokes, items[0])
+                    drawCanvasArea(page.canvas, f, a, paper, paperColor, strokes, items[0])
                     doc.finishPage(page)
                 } else for ((i, p) in pages.withIndex()) {
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, i + 1).create())
                     val c = page.canvas
                     c.scale(pw / PAGE_W, pw / PAGE_W)
                     val (strokes, pdf, pdfPage) = p
+                    val pc = paperColors[i]
                     if (pdf != null) { ink.drawPaper(c, Paper.BLANK); Pdf.draw(c, Pdf.render(pdfFile(id, pdf), pdfPage)) }
-                    else ink.drawPaper(c, papers[i])
-                    ink.drawContent(c, strokes, items[i])
+                    else ink.drawPaper(c, papers[i], pc)
+                    ink.drawContent(c, strokes, items[i], darkPaper = pdf == null && pc.dark)
                     doc.finishPage(page)
                 }
                 exportDir.mkdirs()
@@ -360,6 +369,7 @@ class Store(context: Context) {
         val pdf = page.pdf
         val pdfPage = page.pdfPage
         val paper = nb.paperOf(page)
+        val paperColor = nb.paperColorOf(page)
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
@@ -372,7 +382,7 @@ class Store(context: Context) {
                     val w = maxOf(1, ceil(a.width() * f).toInt())
                     val h = maxOf(1, ceil(a.height() * f).toInt())
                     Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
-                        drawCanvasArea(Canvas(b), f, a, paper, strokes, items)
+                        drawCanvasArea(Canvas(b), f, a, paper, paperColor, strokes, items)
                     }
                 } else {
                     val scale = 2f
@@ -382,8 +392,8 @@ class Store(context: Context) {
                         val c = Canvas(b)
                         c.scale(scale, scale)
                         if (pdf != null) { ink.drawPaper(c, Paper.BLANK); Pdf.draw(c, Pdf.render(pdfFile(id, pdf), pdfPage)) }
-                        else ink.drawPaper(c, paper)
-                        ink.drawContent(c, strokes, items)
+                        else ink.drawPaper(c, paper, paperColor)
+                        ink.drawContent(c, strokes, items, darkPaper = pdf == null && paperColor.dark)
                     }
                 }
                 exportDir.mkdirs()
@@ -670,12 +680,12 @@ class Store(context: Context) {
         ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
 
     /** Canvas content in area [a] at f output units per page unit, from (0, 0) of [c]. */
-    private fun drawCanvasArea(c: Canvas, f: Float, a: RectF, paper: Paper, strokes: List<Stroke>, items: List<Item>) {
-        c.drawColor(Ink.PAPER)
+    private fun drawCanvasArea(c: Canvas, f: Float, a: RectF, paper: Paper, paperColor: PaperColor, strokes: List<Stroke>, items: List<Item>) {
+        c.drawColor(paperColor.bg)
         c.scale(f, f)
         c.translate(-a.left, -a.top)
-        ink.drawPattern(c, paper, a.left, a.top, a.right, a.bottom)
-        ink.drawContent(c, strokes, items)
+        ink.drawPattern(c, paper, a.left, a.top, a.right, a.bottom, paperColor)
+        ink.drawContent(c, strokes, items, darkPaper = paperColor.dark)
     }
 
     private fun thumbnail(s: Snapshot): Bitmap {
@@ -685,9 +695,9 @@ class Store(context: Context) {
         if (s.canvas) { // the whole content, centered
             val a = canvasArea(s.firstStrokes, s.firstItems)
             val f = minOf(w / a.width(), bmp.height / a.height())
-            c.drawColor(Ink.PAPER)
+            c.drawColor(s.paperColor.bg)
             c.translate((w - a.width() * f) / 2, (bmp.height - a.height() * f) / 2)
-            drawCanvasArea(c, f, a, s.paper, s.firstStrokes, s.firstItems)
+            drawCanvasArea(c, f, a, s.paper, s.paperColor, s.firstStrokes, s.firstItems)
             return bmp
         }
         c.scale(w / PAGE_W, w / PAGE_W)
@@ -695,8 +705,8 @@ class Store(context: Context) {
         if (pdf != null) {
             ink.drawPaper(c, Paper.BLANK)
             runCatching { Pdf.draw(c, Pdf.render(pdfFile(s.id, pdf), s.first.pdfPage, 600)) }
-        } else ink.drawPaper(c, s.paper)
-        ink.drawContent(c, s.firstStrokes, s.firstItems)
+        } else ink.drawPaper(c, s.paper, s.paperColor)
+        ink.drawContent(c, s.firstStrokes, s.firstItems, darkPaper = pdf == null && s.paperColor.dark)
         return bmp
     }
 

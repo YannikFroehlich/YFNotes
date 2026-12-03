@@ -107,6 +107,14 @@ class ImageItem(val left: Float, val top: Float, val right: Float, val bottom: F
     fun rotated(deg: Float) = ImageItem(left, top, right, bottom, file, ((deg % 360f) + 360f) % 360f)
 }
 
+/** Page paper tint: stored by name in notebook.json ("paperColor" / "paperColors"). */
+enum class PaperColor(val label: String, val bg: Int, val line: Int, val frame: Int, val dark: Boolean) {
+    WHITE("Reinweiß", 0xFFFFFFFF.toInt(), 0x33607D8B, 0x77607D8B, false),
+    CREAM("Warmweiß", 0xFFFDFDFB.toInt(), 0x33607D8B, 0x77607D8B, false),
+    VINTAGE("Altpapier", 0xFFF4E7C8.toInt(), 0x448A6F4E, 0x888A6F4E.toInt(), false),
+    DARK("Dunkel", 0xFF1F2024.toInt(), 0x389AA4B2, 0x779AA4B2, true),
+}
+
 /** A page: its items and strokes in drawing order. The lists are only changed on the UI thread. */
 class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val items: MutableList<Item> = ArrayList()) {
     /** Bumped on every change, so caches (render node, thumbnail) know they are stale. */
@@ -116,6 +124,8 @@ class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val ite
     var pdfPage = 0
     /** Own template for this page, or null: the notebook's [Notebook.paper]. */
     var paper: Paper? = null
+    /** Own paper color for this page, or null: the notebook's [Notebook.paperColor]. */
+    var paperColor: PaperColor? = null
     /** Bookmark title (table of contents), or null. */
     var bookmark: String? = null
 }
@@ -123,11 +133,13 @@ class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val ite
 /** [canvas]: endless canvas (one unbounded page) instead of A4 pages; fixed when the notebook is made. */
 class Notebook(val id: Long, var name: String, var paper: Paper, val pages: MutableList<Page>, val canvas: Boolean = false) {
     var modified = System.currentTimeMillis()
+    var paperColor: PaperColor = PaperColor.CREAM
     /** Library order: folder ("" = none), tags, pinned to the top. Only changed from the library, kept by every save. */
     var folder = ""
     var tags: List<String> = emptyList()
     var pinned = false
     fun paperOf(p: Page) = p.paper ?: paper
+    fun paperColorOf(p: Page) = p.paperColor ?: paperColor
 }
 
 const val PAGE_W = 840f  // A4 portrait, 4 units per mm
