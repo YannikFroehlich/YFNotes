@@ -1388,15 +1388,34 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         moveStroke(e, predict = false)
         val w = if (tool == Tool.HIGHLIGHTER) Ink.HIGHLIGHTER_WIDTH else size
         val tilts = if (tool == Tool.PENCIL && hasTilt && !shaped) strokeTilts.copyOf(n) else null
-        val out = pts.copyOf(n * 3)
-        if (!shaped && rulerEdge.isNaN() && smoothLevel.passes > 0 && n >= 3) {
-            val buf = FloatArray(n * 2)
+        var out = pts.copyOf(n * 3)
+        var outCount = n
+        if (!shaped && rulerEdge.isNaN() && smoothLevel.passes > 0 && outCount >= 3) {
+            // Decimate overly dense points first (non-pencil) so Laplacian passes smooth over real mm distances.
+            if (tool != Tool.PENCIL && smoothLevel.minStep > 0f) {
+                val kept = FloatArray(outCount * 3)
+                kept[0] = out[0]; kept[1] = out[1]; kept[2] = out[2]
+                var k = 1
+                for (i in 1 until outCount - 1) {
+                    val x = out[3 * i]; val y = out[3 * i + 1]
+                    if (hypot(x - kept[3 * k - 3], y - kept[3 * k - 2]) >= smoothLevel.minStep) {
+                        kept[3 * k] = x; kept[3 * k + 1] = y; kept[3 * k + 2] = out[3 * i + 2]
+                        k++
+                    }
+                }
+                kept[3 * k] = out[3 * (outCount - 1)]
+                kept[3 * k + 1] = out[3 * (outCount - 1) + 1]
+                kept[3 * k + 2] = out[3 * (outCount - 1) + 2]
+                k++
+                if (k >= 3) { out = kept.copyOf(k * 3); outCount = k }
+            }
+            val buf = FloatArray(outCount * 2)
             repeat(smoothLevel.passes) {
-                for (i in 1 until n - 1) {
+                for (i in 1 until outCount - 1) {
                     buf[2 * i] = 0.25f * out[3 * (i - 1)] + 0.5f * out[3 * i] + 0.25f * out[3 * (i + 1)]
                     buf[2 * i + 1] = 0.25f * out[3 * (i - 1) + 1] + 0.5f * out[3 * i + 1] + 0.25f * out[3 * (i + 1) + 1]
                 }
-                for (i in 1 until n - 1) {
+                for (i in 1 until outCount - 1) {
                     out[3 * i] = buf[2 * i]
                     out[3 * i + 1] = buf[2 * i + 1]
                 }

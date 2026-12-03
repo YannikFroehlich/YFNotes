@@ -23,15 +23,18 @@ import kotlin.math.ceil
  */
 class Ink {
 
-    private val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val pencilSeg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; shader = grainShader
+    private val seg = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
-    private val pencilDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = grainShader }
-    private val hl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pencilSeg = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; shader = grainShader
+    }
+    private val pencilDot = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { shader = grainShader }
+    private val hl = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
     }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val penFill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { style = Paint.Style.FILL }
     private val paperPaint = Paint().apply { color = PAPER }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = LINE; strokeWidth = 1.2f }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FRAME; strokeWidth = 2f; style = Paint.Style.STROKE }
@@ -48,6 +51,7 @@ class Ink {
             pencilDot.isAntiAlias = v
             hl.isAntiAlias = v
             dot.isAntiAlias = v
+            penFill.isAntiAlias = v
         }
 
     var strokeSmoothing = true
@@ -195,35 +199,38 @@ class Ink {
             hl.color = color
             hl.alpha = HIGHLIGHTER_ALPHA
             hl.strokeWidth = width
-            path.rewind()
-            path.moveTo(pts[3 * from], pts[3 * from + 1])
-            if (to - from == 1) {
-                path.lineTo(pts[3 * from] + 0.1f, pts[3 * from + 1])
-            } else if (strokeSmoothing && to - from >= 3) {
-                for (i in from + 1 until to - 1) {
-                    val xi = pts[3 * i]; val yi = pts[3 * i + 1]
-                    val xn = pts[3 * i + 3]; val yn = pts[3 * i + 4]
-                    path.quadTo(xi, yi, (xi + xn) * 0.5f, (yi + yn) * 0.5f)
-                }
-                path.lineTo(pts[3 * (to - 1)], pts[3 * (to - 1) + 1])
-            } else {
-                for (i in from + 1 until to) path.lineTo(pts[3 * i], pts[3 * i + 1])
-            }
+            buildCenterPath(pts, from, to)
             c.drawPath(path, hl)
             return
         }
-        val paint = if (tool == Tool.PENCIL) pencilSeg else seg
-        val dotPaint = if (tool == Tool.PENCIL) pencilDot else dot
+        // Ballpoint has constant width: one continuous Path avoids overlapping round-cap alpha buildup
+        // so Skia's anti-aliasing stays silky smooth along the entire stroke.
+        if (tool == Tool.BALLPOINT) {
+            seg.color = color
+            seg.strokeWidth = width
+            if (to - from == 1) {
+                dot.color = color
+                c.drawCircle(pts[3 * from], pts[3 * from + 1], width * 0.5f, dot)
+            } else {
+                buildCenterPath(pts, from, to)
+                c.drawPath(path, seg)
+            }
+            return
+        }
+        // Fountain pen has variable pressure width: render as one filled outline Path so anti-aliasing is
+        // computed once on the outer boundary instead of stacking overlapping round caps.
+        if (tool == Tool.PEN) {
+            drawPenOutline(c, color, width, pts, from, to)
+            return
+        }
+        val paint = pencilSeg
+        val dotPaint = pencilDot
         paint.color = color
         for (i in from until to) {
-            val tilt = if (tool == Tool.PENCIL && tilts != null && i < tilts.size) tilts[i].coerceIn(0f, 1f) else 0f
-            val w = when (tool) {
-                Tool.PEN -> penWidth(width, pts[3 * i + 2])
-                Tool.PENCIL -> pencilWidth(width, tilt)
-                else -> width
-            }
+            val tilt = if (tilts != null && i < tilts.size) tilts[i].coerceIn(0f, 1f) else 0f
+            val w = pencilWidth(width, tilt)
             // Pencil: pressure sets graphite darkness, tilt widens the stroke and softens shading with paper grain.
-            if (tool == Tool.PENCIL) paint.color = pencilColor(color, pts[3 * i + 2], tilt)
+            paint.color = pencilColor(color, pts[3 * i + 2], tilt)
             if (i == 0) {
                 dotPaint.color = paint.color
                 c.drawCircle(pts[0], pts[1], w / 2, dotPaint)
@@ -249,6 +256,111 @@ class Ink {
                 if (i == to - 1) c.drawLine(m1x, m1y, x2, y2, paint)
             }
         }
+    }
+
+    private fun buildCenterPath(pts: FloatArray, from: Int, to: Int) {
+        path.rewind()
+        path.moveTo(pts[3 * from], pts[3 * from + 1])
+        if (to - from == 1) {
+            path.lineTo(pts[3 * from] + 0.1f, pts[3 * from + 1])
+        } else if (strokeSmoothing && to - from >= 3) {
+            for (i in from + 1 until to - 1) {
+                val xi = pts[3 * i]; val yi = pts[3 * i + 1]
+                val xn = pts[3 * i + 3]; val yn = pts[3 * i + 4]
+                path.quadTo(xi, yi, (xi + xn) * 0.5f, (yi + yn) * 0.5f)
+            }
+            path.lineTo(pts[3 * (to - 1)], pts[3 * (to - 1) + 1])
+        } else {
+            for (i in from + 1 until to) path.lineTo(pts[3 * i], pts[3 * i + 1])
+        }
+    }
+
+    private var sx = FloatArray(256)
+    private var sy = FloatArray(256)
+    private var sr = FloatArray(256)
+    private var lx = FloatArray(256)
+    private var ly = FloatArray(256)
+    private var rx = FloatArray(256)
+    private var ry = FloatArray(256)
+
+    private fun ensureOutline(n: Int) {
+        if (sx.size >= n) return
+        val cap = maxOf(sx.size * 2, n)
+        sx = FloatArray(cap); sy = FloatArray(cap); sr = FloatArray(cap)
+        lx = FloatArray(cap); ly = FloatArray(cap); rx = FloatArray(cap); ry = FloatArray(cap)
+    }
+
+    private fun drawPenOutline(c: Canvas, color: Int, width: Float, pts: FloatArray, from: Int, to: Int) {
+        penFill.color = color
+        ensureOutline(to - from)
+        var m = 0
+        for (i in from until to) {
+            val x = pts[3 * i]; val y = pts[3 * i + 1]
+            val r = penWidth(width, pts[3 * i + 2]) * 0.5f
+            if (m > 0 && kotlin.math.hypot(x - sx[m - 1], y - sy[m - 1]) < 1e-3f) {
+                if (r > sr[m - 1]) sr[m - 1] = r
+                continue
+            }
+            sx[m] = x; sy[m] = y; sr[m] = r
+            m++
+        }
+        if (m == 0) return
+        if (m == 1) {
+            c.drawCircle(sx[0], sy[0], sr[0], penFill)
+            return
+        }
+        for (i in 0 until m) {
+            var dx = 0f; var dy = 0f
+            if (i > 0) {
+                val ax = sx[i] - sx[i - 1]; val ay = sy[i] - sy[i - 1]
+                val al = kotlin.math.hypot(ax, ay)
+                if (al > 1e-4f) { dx += ax / al; dy += ay / al }
+            }
+            if (i + 1 < m) {
+                val bx = sx[i + 1] - sx[i]; val by = sy[i + 1] - sy[i]
+                val bl = kotlin.math.hypot(bx, by)
+                if (bl > 1e-4f) { dx += bx / bl; dy += by / bl }
+            }
+            var len = kotlin.math.hypot(dx, dy)
+            if (len < 1e-4f) {
+                // 180-degree hairpin: fall back to incoming segment direction
+                dx = sx[i] - sx[maxOf(i - 1, 0)]; dy = sy[i] - sy[maxOf(i - 1, 0)]
+                len = kotlin.math.hypot(dx, dy).coerceAtLeast(1e-4f)
+            }
+            val nx = -dy / len; val ny = dx / len
+            val r = sr[i]
+            lx[i] = sx[i] + nx * r; ly[i] = sy[i] + ny * r
+            rx[i] = sx[i] - nx * r; ry[i] = sy[i] - ny * r
+        }
+        path.rewind()
+        path.fillType = Path.FillType.WINDING
+        path.moveTo(lx[0], ly[0])
+        if (strokeSmoothing && m >= 3) {
+            for (i in 1 until m - 1) path.quadTo(lx[i], ly[i], (lx[i] + lx[i + 1]) * 0.5f, (ly[i] + ly[i + 1]) * 0.5f)
+            path.lineTo(lx[m - 1], ly[m - 1])
+        } else {
+            for (i in 1 until m) path.lineTo(lx[i], ly[i])
+        }
+        // Round end cap
+        val ex = sx[m - 1] - sx[m - 2]; val ey = sy[m - 1] - sy[m - 2]
+        val el = kotlin.math.hypot(ex, ey).coerceAtLeast(1e-4f)
+        val er = sr[m - 1]
+        val etx = (ex / el) * er * 1.33f; val ety = (ey / el) * er * 1.33f
+        path.cubicTo(lx[m - 1] + etx, ly[m - 1] + ety, rx[m - 1] + etx, ry[m - 1] + ety, rx[m - 1], ry[m - 1])
+        if (strokeSmoothing && m >= 3) {
+            for (i in m - 2 downTo 1) path.quadTo(rx[i], ry[i], (rx[i] + rx[i - 1]) * 0.5f, (ry[i] + ry[i - 1]) * 0.5f)
+            path.lineTo(rx[0], ry[0])
+        } else {
+            for (i in m - 2 downTo 0) path.lineTo(rx[i], ry[i])
+        }
+        // Round start cap
+        val bx = sx[0] - sx[1]; val by = sy[0] - sy[1]
+        val bl = kotlin.math.hypot(bx, by).coerceAtLeast(1e-4f)
+        val br = sr[0]
+        val btx = (bx / bl) * br * 1.33f; val bty = (by / bl) * br * 1.33f
+        path.cubicTo(rx[0] + btx, ry[0] + bty, lx[0] + btx, ly[0] + bty, lx[0], ly[0])
+        path.close()
+        c.drawPath(path, penFill)
     }
 
     companion object {

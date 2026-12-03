@@ -13,14 +13,17 @@ enum class PenButtonAction(val label: String) {
 /**
  * Stroke smoothing level:
  * - [ema]: live coordinate EMA weight (share of previous point kept, like StreamLine; 0 = raw).
+ * - [minStep]: minimum point spacing in page units before post-smoothing so passes smooth over real distance.
  * - [passes]: endpoint-preserving Laplacian smoothing passes applied on pen-up to remove remaining jitter.
  * - [curves]: draw quadratic Bézier curves instead of straight polygonal segments.
  */
-enum class SmoothLevel(val label: String, val ema: Float, val passes: Int, val curves: Boolean) {
-    OFF("Aus", 0f, 0, false),
-    LOW("Niedrig", 0.25f, 1, true),
-    MEDIUM("Mittel", 0.48f, 3, true),
-    HIGH("Hoch", 0.68f, 6, true),
+enum class SmoothLevel(val label: String, val ema: Float, val minStep: Float, val passes: Int, val curves: Boolean) {
+    OFF("Aus", 0f, 0f, 0, false),
+    LOW("Niedrig", 0.22f, 0.5f, 1, true),
+    MEDIUM("Mittel", 0.42f, 1.0f, 3, true),
+    HIGH("Hoch", 0.58f, 1.6f, 6, true),
+    VERY_HIGH("Sehr hoch", 0.72f, 2.4f, 10, true),
+    MAX("Maximal", 0.82f, 3.5f, 16, true),
 }
 
 /**

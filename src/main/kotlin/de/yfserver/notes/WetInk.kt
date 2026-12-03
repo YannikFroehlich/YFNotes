@@ -112,21 +112,20 @@ class WetInk(context: Context) {
             drawn = n
             return
         }
-        if (predPage.isEmpty && predN == 0) {
+        if (predPage.isEmpty && predN == 0 && tool == Tool.PENCIL) {
             if (drawn >= n) return
             canvas.save()
             canvas.concat(toScreen)
             canvas.clipRect(clip)
-            // The highlighter path starts one point back so it connects to what is already drawn.
-            val from = if (tool == Tool.HIGHLIGHTER) maxOf(drawn - 1, 0) else drawn
-            ink.drawRange(canvas, tool, color, width, pts, from, n, tilts)
+            ink.drawRange(canvas, tool, color, width, pts, drawn, n, tilts)
             canvas.restore()
             drawn = n
             return
         }
         // Dirty rect covers last frame's predicted tail, newly arrived real points, and the new predicted tail.
+        // Redrawing [0, total) inside the clipped rect keeps PEN/BALLPOINT/HIGHLIGHTER as one anti-aliased Path.
         changed.set(predPage)
-        grow(changed, pts, maxOf(drawn - 1, 0), n, pad)
+        grow(changed, pts, maxOf(drawn - 2, 0), n, pad)
         if (predN > 0) {
             grow(changed, pts, n - 1, n, pad)
             grow(changed, predPts, 0, predN, pad)
