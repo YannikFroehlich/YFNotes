@@ -1284,8 +1284,8 @@ class MainActivity : Activity() {
             { settings.antiAliasing = it },
         )
         choice(
-            "Strichglättung",
-            "Glättet Zittern und verbindet Punkte zu weichen Kurven.",
+            "Live-Strichglättung (Monoline)",
+            "Rundet Linien live beim Schreiben ab (wie YFPaint Monoline; „Aus“ = direkt am Stift).",
             SmoothLevel.entries.map { it.label to it },
             { settings.smoothLevel },
             { settings.smoothLevel = it },

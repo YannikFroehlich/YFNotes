@@ -1304,9 +1304,17 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             val out = FloatArray(total * 3)
             val tilts = if (pencil) FloatArray(total) else null
             var count = 0
+            var prevX = if (n > 0) pts[3 * n - 3] else 0f
+            var prevY = if (n > 0) pts[3 * n - 2] else 0f
+            val a = if (rulerEdge.isNaN()) smoothLevel.ema else 0f
             fun append(sx: Float, sy: Float) {
                 if (rulerEdge.isNaN()) { tmp[0] = sx; tmp[1] = sy } else snapToRuler(sx, sy)
                 toPage.mapPoints(tmp)
+                if (a > 0f && (n > 0 || count > 0)) {
+                    tmp[0] = a * prevX + (1f - a) * tmp[0]
+                    tmp[1] = a * prevY + (1f - a) * tmp[1]
+                }
+                prevX = tmp[0]; prevY = tmp[1]
                 out[3 * count] = tmp[0]
                 out[3 * count + 1] = tmp[1]
                 out[3 * count + 2] = lastP
@@ -1369,8 +1377,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             tmp[0] = a * pts[3 * n - 3] + (1f - a) * tmp[0]
             tmp[1] = a * pts[3 * n - 2] + (1f - a) * tmp[1]
         }
-        // Skip points closer than ~a quarter screen pixel: they add nothing but file size.
-        if (n > 0 && hypot(tmp[0] - pts[3 * n - 3], tmp[1] - pts[3 * n - 2]) < 0.25f / scale) return
+        // Skip points closer than ~a quarter screen pixel (smaller when live stabilizer is strong so slow lines don't stall).
+        val minD = if (smoothLevel.ema > 0.5f) 0.1f / scale else 0.25f / scale
+        if (n > 0 && hypot(tmp[0] - pts[3 * n - 3], tmp[1] - pts[3 * n - 2]) < minD) return
         val p = pressureSmoothing * lastP + (1 - pressureSmoothing) * pressure
         lastP = p
         val t = pressureSmoothing * lastTilt + (1 - pressureSmoothing) * tilt

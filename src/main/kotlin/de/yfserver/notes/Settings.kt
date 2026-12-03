@@ -11,19 +11,19 @@ enum class PenButtonAction(val label: String) {
 }
 
 /**
- * Stroke smoothing level:
- * - [ema]: live coordinate EMA weight (share of previous point kept, like StreamLine; 0 = raw).
- * - [minStep]: minimum point spacing in page units before post-smoothing so passes smooth over real distance.
- * - [passes]: endpoint-preserving Laplacian smoothing passes applied on pen-up to remove remaining jitter.
+ * Live stroke smoothing level (same stabilizer formula as YFPaint's Monoline brush: k = 1 - s * 0.92).
+ * - [ema]: live coordinate trailing weight (0 = raw, 0.46 = YFPaint Monoline, 0.92 = YFPaint max).
+ * - [minStep]: minimum point spacing in page units before gentle post-smoothing.
+ * - [passes]: light endpoint-preserving smoothing passes on pen-up.
  * - [curves]: draw quadratic Bézier curves instead of straight polygonal segments.
  */
 enum class SmoothLevel(val label: String, val ema: Float, val minStep: Float, val passes: Int, val curves: Boolean) {
     OFF("Aus", 0f, 0f, 0, false),
-    LOW("Niedrig", 0.22f, 0.5f, 1, true),
-    MEDIUM("Mittel", 0.42f, 1.0f, 3, true),
-    HIGH("Hoch", 0.58f, 1.6f, 6, true),
-    VERY_HIGH("Sehr hoch", 0.72f, 2.4f, 10, true),
-    MAX("Maximal", 0.82f, 3.5f, 16, true),
+    LOW("Niedrig", 0.30f * 0.92f, 0.5f, 1, true),
+    MEDIUM("Mittel", 0.50f * 0.92f, 0.8f, 1, true),
+    HIGH("Hoch", 0.70f * 0.92f, 1.2f, 2, true),
+    VERY_HIGH("Sehr hoch", 0.85f * 0.92f, 1.6f, 3, true),
+    MAX("Maximal", 1.00f * 0.92f, 2.0f, 4, true),
 }
 
 /**

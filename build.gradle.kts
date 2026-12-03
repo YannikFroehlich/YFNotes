@@ -5,11 +5,21 @@ plugins {
     id("com.android.application") version "9.2.1"
 }
 
-// Version = number of commits (CI checks out the full history), so every build installs over the previous one
-// and the app store sees a higher versionCode. Without git (e.g. ZIP download): 1.
+// VersionCode = number of commits (monotonic for Android / YFAppstore updates).
+// VersionName = Semantic Version from the latest v* git tag (e.g. v1.12.0 -> "1.12.0"; untagged commits get "-dev.N").
 val commits = runCatching {
     providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
 }.getOrDefault(1)
+val semver = runCatching {
+    val desc = providers.exec { commandLine("git", "describe", "--tags", "--match", "v*", "--long") }
+        .standardOutput.asText.get().trim()
+    val m = Regex("""^v(\d+)\.(\d+)(?:\.(\d+))?-(\d+)-""").find(desc)
+    if (m != null) {
+        val base = "${m.groupValues[1]}.${m.groupValues[2]}.${m.groupValues[3].ifEmpty { "0" }}"
+        val ahead = m.groupValues[4].toInt()
+        if (ahead == 0) base else "$base-dev.$ahead"
+    } else "1.0.$commits"
+}.getOrDefault("1.0.$commits")
 
 android {
     namespace = "de.yfserver.notes"
@@ -19,7 +29,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = commits
-        versionName = "1.0.$commits"
+        versionName = semver
     }
     // One key for debug and release builds, so either can be installed over the other without uninstalling
     // (uninstalling deletes the notebooks). Locally keystore.properties (gitignored), in the CI the same key from the
