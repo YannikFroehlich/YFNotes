@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +37,7 @@ import java.util.Date
 private const val AUTOSAVE_DELAY_MS = 800L
 private const val PICK_PDF = 1
 private const val PICK_IMAGE = 4
+private const val PICK_PDF_ADD = 5
 private val TEXT_SIZES = floatArrayOf(18f, 26f, 40f) // page units (4.5, 6.5, 10 mm), by pen size
 private const val MAX_FAVORITES = 8
 /** Quick settings tile and launcher shortcut: open the "Eingang" notebook on a fresh page. */
@@ -84,10 +86,10 @@ class MainActivity : Activity() {
         showLibrary()
         // Cold start from the tile: the editor (with its low-latency surface) only after the first frame is on screen,
         // otherwise the start never leaves the splash screen.
-        if (intent?.action == ACTION_QUICK_NOTE) window.decorView.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+        if (intent?.action == ACTION_QUICK_NOTE || intent?.action == Intent.ACTION_SEND) window.decorView.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 window.decorView.viewTreeObserver.removeOnPreDrawListener(this)
-                ui.post { quickNote() }
+                ui.post { if (intent?.action == Intent.ACTION_SEND) handleShare(intent) else quickNote() }
                 return true
             }
         })
@@ -97,6 +99,34 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == ACTION_QUICK_NOTE) quickNote()
+        if (intent.action == Intent.ACTION_SEND) handleShare(intent)
+    }
+
+    /** A picture or PDF shared from another app: asks into which notebook (a PDF may also become a new one). */
+    private fun handleShare(intent: Intent) {
+        val uri = (if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)) ?: return
+        intent.action = null // handled: not again after a configuration change
+        val type = intent.type ?: contentResolver.getType(uri).orEmpty()
+        val pdf = type == "application/pdf"
+        if (!pdf && !type.startsWith("image/")) { toast("Nur Bilder und PDFs lassen sich übernehmen"); return }
+        store.list { all -> ui.post {
+            val targets = all.filter { !pdf || !it.canvas } // PDF pages need a notebook with pages
+            val labels = (if (pdf) listOf("Neues Notizbuch") else emptyList()) + targets.map { it.name }
+            if (labels.isEmpty()) { toast("Erst ein Notizbuch anlegen"); return@post }
+            AlertDialog.Builder(this).setTitle(if (pdf) "PDF übernehmen in …" else "Bild einfügen in …")
+                .setItems(labels.toTypedArray()) { _, i ->
+                    if (pdf && i == 0) { importPdf(uri); return@setItems }
+                    val id = targets[i - if (pdf) 1 else 0].id
+                    val add = { noteView?.post { if (pdf) addPdf(uri) else addImage(uri) } }
+                    if (open?.id == id) add() else {
+                        ui.removeCallbacks(autosave)
+                        open?.let { store.save(it) }
+                        openNotebook(id) { add() }
+                    }
+                }
+                .setNegativeButton("Abbrechen", null).show()
+        } }
     }
 
     /** Opens the inbox notebook ("Eingang", made on first use) at an empty page at its end. */
@@ -186,6 +216,7 @@ class MainActivity : Activity() {
                 setOnClickListener { v ->
                     PopupMenu(context, v).apply {
                         menu.add("PDF importieren").setOnMenuItemClickListener { pick(PICK_PDF, "application/pdf"); true }
+                        menu.add("Papierkorb").setOnMenuItemClickListener { trashDialog(); true }
                         menu.add("Alle sichern (ZIP)").setOnMenuItemClickListener { backupAll(); true }
                         menu.add("Wiederherstellen (ZIP)").setOnMenuItemClickListener { pick(RESTORE_FROM, "application/zip"); true }
                         menu.add(if (syncUrl.isEmpty()) "Sync einrichten" else "Sync …").setOnMenuItemClickListener { syncSettings(); true }
@@ -445,8 +476,33 @@ class MainActivity : Activity() {
 
     private fun confirmDelete(info: NotebookInfo) {
         AlertDialog.Builder(this).setTitle("„${info.name}“ löschen?")
-            .setMessage(if (info.canvas) "Die Leinwand und alles darauf wird endgültig gelöscht." else "Alle ${info.pages} Seiten werden endgültig gelöscht.")
+            .setMessage("Es kommt in den Papierkorb (Bibliothek → „…“) und lässt sich dort 30 Tage lang wiederherstellen.")
             .setPositiveButton("Löschen") { _, _ -> store.delete(info.id) { ui.post { showLibrary() } } }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    /** Deleted notebooks: tap one to restore it or delete it for good. */
+    private fun trashDialog() = store.trashList { list -> ui.post {
+        if (list.isEmpty()) { toast("Der Papierkorb ist leer"); return@post }
+        val fmt = DateFormat.getDateInstance(DateFormat.MEDIUM)
+        val labels = list.map { "${it.name} · ${it.pages} ${if (it.pages == 1) "Seite" else "Seiten"} · gelöscht ${fmt.format(Date(it.deleted))}" }
+        AlertDialog.Builder(this).setTitle("Papierkorb")
+            .setItems(labels.toTypedArray()) { _, i ->
+                val t = list[i]
+                AlertDialog.Builder(this).setTitle("„${t.name}“")
+                    .setPositiveButton("Wiederherstellen") { _, _ -> store.untrash(t.id) { ok -> ui.post {
+                        toast(if (ok) "„${t.name}“ wiederhergestellt" else "Wiederherstellen fehlgeschlagen"); showLibrary()
+                    } } }
+                    .setNeutralButton("Endgültig löschen") { _, _ -> confirmPurge("„${t.name}“ endgültig löschen?", t.id) }
+                    .setNegativeButton("Abbrechen", null).show()
+            }
+            .setNeutralButton("Papierkorb leeren") { _, _ -> confirmPurge("Papierkorb leeren? ${list.size} ${if (list.size == 1) "Notizbuch wird" else "Notizbücher werden"} endgültig gelöscht.", null) }
+            .setNegativeButton("Schließen", null).show()
+    } }
+
+    private fun confirmPurge(title: String, id: Long?) {
+        AlertDialog.Builder(this).setTitle(title).setMessage("Das lässt sich nicht rückgängig machen.")
+            .setPositiveButton("Endgültig löschen") { _, _ -> store.purge(id) { ui.post { toast("Endgültig gelöscht") } } }
             .setNegativeButton("Abbrechen", null).show()
     }
 
@@ -606,18 +662,18 @@ class MainActivity : Activity() {
         var lastPenTool = Tool.PEN
         var lastPenColor = Ink.COLORS[0]
         view.onPenButtonTap = {
-            val isHighlighter = !view.eraser && !view.lasso && !view.textTool && view.tool == Tool.HIGHLIGHTER
+            val isHighlighter = !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == Tool.HIGHLIGHTER
             if (isHighlighter) {
                 view.tool = lastPenTool
                 view.color = lastPenColor
                 note(TOOL_NAMES.getValue(lastPenTool))
             } else {
-                if (!view.eraser && !view.lasso && !view.textTool) {
+                if (!view.eraser && !view.lasso && !view.laser && !view.textTool) {
                     lastPenTool = view.tool
                     lastPenColor = view.color
                 }
                 view.eraser = false
-                view.lasso = false
+                view.lasso = false; view.laser = false
                 view.textTool = false
                 view.clearSelection()
                 view.tool = Tool.HIGHLIGHTER
@@ -669,6 +725,7 @@ class MainActivity : Activity() {
             },
             Action(R.drawable.ic_clipboard, "Einfügen") { paste(nb, view) },
             Action(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") },
+            if (!nb.canvas) Action(R.drawable.ic_file_plus, "PDF anhängen") { pick(PICK_PDF_ADD, "application/pdf") } else null,
             Action(R.drawable.ic_file, if (nb.canvas) "Papier" else "Papier und Vorlagen") { choosePaper(nb) },
         )
         val actionButtons = actions.map { a -> iconButton(a.icon, a.label) {}.apply { setOnClickListener { a.run(it) } } }
@@ -784,15 +841,16 @@ class MainActivity : Activity() {
         var active: View? = null
         refreshers += { active = null } // first: the tools below set it, the pill moves after them
         // t = pen kind; null with lasso = false is the eraser
-        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false, text: Boolean = false, show: (ImageButton) -> Unit = {}) =
+        fun tool(icon: Int, label: String, t: Tool?, lasso: Boolean = false, text: Boolean = false, laser: Boolean = false, show: (ImageButton) -> Unit = {}) =
             iconButton(icon, label) {
-                if (t == null && !lasso && !text && view.eraser) {
+                if (t == null && !lasso && !text && !laser && view.eraser) {
                     view.partialErase = !view.partialErase
                     note(if (view.partialErase) "Radierer: Bereich" else "Radierer: ganze Striche")
                 }
                 view.lasso = lasso
                 view.textTool = text
-                view.eraser = t == null && !lasso && !text
+                view.laser = laser
+                view.eraser = t == null && !lasso && !text && !laser
                 if (t != null) view.tool = t
                 view.invalidate() // item frames show with the text tool
                 if (!lasso) view.clearSelection()
@@ -804,8 +862,9 @@ class MainActivity : Activity() {
                     val on = when {
                         lasso -> view.lasso
                         text -> view.textTool
+                        laser -> view.laser
                         t == null -> view.eraser
-                        else -> !view.eraser && !view.lasso && !view.textTool && view.tool == t
+                        else -> !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == t
                     }
                     if (on) active = b
                     show(b)
@@ -820,6 +879,7 @@ class MainActivity : Activity() {
                 else "Radierer (ganze Striche), nochmal tippen: Bereich"
         }
         tool(R.drawable.ic_lasso, "Lasso", null, lasso = true)
+        tool(R.drawable.ic_laser, "Laserpointer: Strich leuchtet kurz und verschwindet", null, laser = true)
         tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe, oben = drehen", null, text = true)
         refreshers += { pill.moveTo(active) }
         row.addView(divider())
@@ -842,11 +902,11 @@ class MainActivity : Activity() {
             setOnClickListener {
                 // With a lasso selection a color recolors it; otherwise it picks the pen color.
                 if (view.hasSelection) view.recolorSelection(c)
-                else { view.color = c; view.eraser = false; view.lasso = false; view.textTool = false; view.invalidate() }
+                else { view.color = c; view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false; view.invalidate() }
                 refreshTools()
             }
             refreshers += {
-                val on = !view.eraser && !view.lasso && view.color == c
+                val on = !view.eraser && !view.lasso && !view.laser && view.color == c
                 // Black would vanish on the dark bar without a visible rim.
                 ring.setStroke(px(if (on) 3 else 1), if (on) ACCENT else if (android.graphics.Color.luminance(c) < 0.05f) MUTED else BORDER)
             }
@@ -876,7 +936,7 @@ class MainActivity : Activity() {
             val f = Favorite(view.tool, view.color, view.size)
             val list = favorites
             when {
-                view.eraser || view.lasso || view.textTool -> note("Erst einen Stift wählen")
+                view.eraser || view.lasso || view.laser || view.textTool -> note("Erst einen Stift wählen")
                 f in list -> note("Schon gespeichert")
                 list.size >= MAX_FAVORITES -> note("Höchstens $MAX_FAVORITES Favoriten. Lange drücken entfernt einen.")
                 else -> { favorites = list + f; fillFavorites(favs); note("Favorit gespeichert") }
@@ -902,7 +962,7 @@ class MainActivity : Activity() {
         row.removeAllViews()
         for (f in favorites) row.addView(iconButton(TOOL_ICONS.getValue(f.tool), "${TOOL_NAMES.getValue(f.tool)}, Stärke ${Ink.WIDTHS.indexOfFirst { it == f.size } + 1}") {
             view.tool = f.tool; view.color = f.color; view.size = f.size
-            view.eraser = false; view.lasso = false; view.textTool = false
+            view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false
             view.clearSelection(); view.invalidate()
             refreshTools()
         }.apply {
@@ -914,7 +974,7 @@ class MainActivity : Activity() {
                 favorites = favorites - f; fillFavorites(row); note("Favorit entfernt"); true
             }
             refreshers += {
-                val on = !view.eraser && !view.lasso && !view.textTool && view.tool == f.tool && view.color == f.color && view.size == f.size
+                val on = !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == f.tool && view.color == f.color && view.size == f.size
                 background = if (on) rounded(RAISED, px(12)) else null
             }
         })
@@ -1131,30 +1191,51 @@ class MainActivity : Activity() {
             .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "YFNotes-Sicherung-$date.zip"), BACKUP_TO)
     }
 
+    /** A picture into the open notebook, in the middle of the screen. */
+    private fun addImage(uri: Uri) {
+        val nb = open ?: return
+        store.importImage(contentResolver, uri, nb.id) { name, w, h, error -> ui.post {
+            if (name == null) toast("Bild nicht lesbar: $error") else noteView?.addImage(name, w, h)
+        } }
+    }
+
+    /** A PDF's pages behind the last page of the open notebook. */
+    private fun addPdf(uri: Uri) {
+        val nb = open ?: return
+        toast("PDF wird angehängt …")
+        store.addPdf(contentResolver, uri, nb.id) { file, n, error -> ui.post {
+            val view = noteView
+            if (file == null || view == null || open !== nb) { toast("PDF nicht lesbar: $error"); return@post }
+            val first = nb.pages.size
+            view.appendPdfPages(file, n)
+            view.showPage(first)
+            toast("$n ${if (n == 1) "Seite" else "Seiten"} angehängt")
+        } }
+    }
+
+    /** A PDF as a new notebook. */
+    private fun importPdf(uri: Uri) {
+        toast("PDF wird importiert …")
+        // The picker's display name ("Arbeitsblatt.pdf"), not the URI's id ("document:1000000018")
+        val shown = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        val name = shown?.substringBeforeLast('.')?.take(60)?.ifBlank { null } ?: "PDF"
+        store.importPdf(contentResolver, uri, name) { nb, error -> ui.post {
+            if (nb == null) toast("Import fehlgeschlagen: $error") else { store.loaded(nb); showEditor(nb) }
+        } }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         when (requestCode) {
-            PICK_IMAGE -> {
-                val nb = open ?: return
-                store.importImage(contentResolver, uri, nb.id) { name, w, h, error -> ui.post {
-                    if (name == null) toast("Bild nicht lesbar: $error") else noteView?.addImage(name, w, h)
-                } }
-            }
-            PICK_PDF -> {
-                toast("PDF wird importiert …")
-                // The picker's display name ("Arbeitsblatt.pdf"), not the URI's id ("document:1000000018")
-                val shown = runCatching {
-                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                }.getOrNull()
-                val name = shown?.substringBeforeLast('.')?.take(60)?.ifBlank { null } ?: "PDF"
-                store.importPdf(contentResolver, uri, name) { nb, error -> ui.post {
-                    if (nb == null) toast("Import fehlgeschlagen: $error") else { store.loaded(nb); showEditor(nb) }
-                } }
-            }
+            PICK_IMAGE -> addImage(uri)
+            PICK_PDF_ADD -> addPdf(uri)
+            PICK_PDF -> importPdf(uri)
             BACKUP_TO -> store.backup(contentResolver, uri) { n -> ui.post {
                 toast(if (n < 0) "Sicherung fehlgeschlagen" else "$n ${if (n == 1) "Notizbuch" else "Notizbücher"} gesichert")
             } }

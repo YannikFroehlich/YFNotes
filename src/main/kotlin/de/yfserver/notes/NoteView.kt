@@ -35,6 +35,8 @@ private const val SHAPE_HOLD_MS = 600L       // pen resting this long at the end
 private const val HOLD_SLOP_PX = 10f
 private const val HANDLE_DP = 22f            // touch radius of the selection's scale handle
 private const val ROTATE_DP = 36f            // rotate handle: this far above the selection's top edge
+private const val LASER_FADE_MS = 1000L          // laser trail fades out this long after the pen lifts
+private const val LASER_COLOR = 0xFFFF1744.toInt()
 private const val LASSO_INSIDE = 0.6f        // share of a stroke's points inside the lasso to select it
 private const val THUMB_W = 240                // px width of a PDF page in the page overview
 private const val TILE = 1024f               // endless canvas: tile side in page units
@@ -72,6 +74,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var eraser = false
     var partialErase = false // eraser rubs out the part under it instead of whole strokes
     var lasso = false
+    /** Laser pointer: the pen draws a glowing line on the screen that fades out, nothing is saved. */
+    var laser = false
     var textTool = false // tap: new text; drag an item: move it, its corner: resize; tap an item: edit
     /** Text tool tapped: on an item (edit it) or on free space (item null: new text at x, y in page units). */
     var onItemTap: (page: Int, item: Item?, x: Float, y: Float) -> Unit = { _, _, _, _ -> }
@@ -217,6 +221,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (to in pages.indices && from != to) pages.add(to, pages.removeAt(from))
     }
 
+    /** [count] new pages at the end with the pages of [file] (notebook's pdf/ folder) as background; one undo step. */
+    fun appendPdfPages(file: String, count: Int) = changePages { pages ->
+        var id = max(System.currentTimeMillis(), (pages.maxOfOrNull { it.id } ?: 0) + 1)
+        for (i in 0 until count) pages += Page(id++).apply { pdf = file; pdfPage = i }
+    }
+
     fun deletePage(i: Int) = changePages { pages -> if (pages.size > 1 && i in pages.indices) pages.removeAt(i) }
 
     private fun changePages(change: (MutableList<Page>) -> Unit) {
@@ -320,7 +330,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(context.getColor(R.color.bg))
         val nb = notebook ?: return
-        if (nb.canvas) { drawCanvas(canvas, nb); drawRuler(canvas); return }
+        if (nb.canvas) { drawCanvas(canvas, nb); drawRuler(canvas); drawLaser(canvas); return }
         for ((i, page) in nb.pages.withIndex()) {
             val top = scrollY0 + pageTop(i) * scale
             if (top > height || top + PAGE_H * scale < 0) continue
@@ -339,8 +349,41 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         seenPages.clear()
         drawEraserCursor(canvas)
         drawRuler(canvas)
+        drawLaser(canvas)
     }
     private val seenPages = HashSet<Long>()
+
+    // ---- laser pointer ----
+    // Trails live in screen coordinates (presenting means not scrolling); each fades out after the pen lifts.
+    private class Trail(val path: Path, var end: Long = 0L) // end: uptime when the pen lifted, 0 while drawing
+    private val trails = ArrayList<Trail>()
+    private val laserCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = LASER_COLOR
+    }
+    private val laserGlow = Paint(laserCore).apply { maskFilter = android.graphics.BlurMaskFilter(10f, android.graphics.BlurMaskFilter.Blur.NORMAL) }
+
+    private fun drawLaser(c: Canvas) {
+        if (trails.isEmpty()) return
+        val now = android.os.SystemClock.uptimeMillis()
+        trails.removeAll { it.end != 0L && now - it.end > LASER_FADE_MS }
+        val d = resources.displayMetrics.density
+        laserCore.strokeWidth = 3f * d; laserGlow.strokeWidth = 10f * d
+        for (t in trails) {
+            val a = if (t.end == 0L) 1f else 1f - (now - t.end).toFloat() / LASER_FADE_MS
+            laserGlow.alpha = (140 * a).toInt(); laserCore.alpha = (255 * a).toInt()
+            c.drawPath(t.path, laserGlow); c.drawPath(t.path, laserCore)
+        }
+        if (trails.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    private fun laserTo(e: MotionEvent) {
+        val p = trails.lastOrNull()?.path ?: return
+        for (h in 0 until e.historySize) p.lineTo(e.getHistoricalX(0, h), e.getHistoricalY(0, h))
+        p.lineTo(e.x, e.y)
+        invalidate()
+    }
+
+    private fun endLaser() { trails.lastOrNull()?.let { if (it.end == 0L) it.end = android.os.SystemClock.uptimeMillis() }; invalidate() }
 
     // ---- ruler ----
     private var rulerX = 0f
@@ -944,7 +987,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // ---- input ----
     private var stylusSeen = false
     private var mode = Mode.NONE
-    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, RULER, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, ITEM_TAP, ITEM_MOVE, ITEM_SCALE, ITEM_ROTATE }
+    private enum class Mode { NONE, WRITE, LASER, ERASE, PAN, PINCH, IGNORE, RULER, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, ITEM_TAP, ITEM_MOVE, ITEM_SCALE, ITEM_ROTATE }
     private var pageIndex = -1
     private var pts = FloatArray(3 * 512)
     private var strokeTilts = FloatArray(512)
@@ -1071,6 +1114,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                                     else -> Mode.ITEM_TAP // ITEM_TAP becomes ITEM_MOVE once it moves
                                 }
                             }
+                            laser -> { trails += Trail(Path().apply { moveTo(e.x, e.y); lineTo(e.x + 0.1f, e.y) }); invalidate(); Mode.LASER }
                             else -> { startStroke(e, pen); Mode.WRITE }
                         }
                     }
@@ -1080,7 +1124,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 maxPointers = max(maxPointers, e.pointerCount)
                 when (mode) {
                     // A finger that started writing (no pen yet) becomes a pinch; the pen keeps writing.
-                    Mode.WRITE, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE,
+                    Mode.WRITE, Mode.LASER, Mode.ERASE, Mode.LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE,
                     Mode.ITEM_TAP, Mode.ITEM_MOVE, Mode.ITEM_SCALE, Mode.ITEM_ROTATE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
                     Mode.PAN, Mode.NONE -> startPinch(e)
                     Mode.PINCH -> startPinch(e)
@@ -1101,6 +1145,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                             eraseAt(nb, e.x, e.y)
                         } else moveStroke(e)
                     }
+                    Mode.LASER -> laserTo(e)
                     Mode.ERASE -> {
                         for (h in 0 until e.historySize) eraseAt(nb, e.getHistoricalX(0, h), e.getHistoricalY(0, h))
                         eraseAt(nb, e.x, e.y)
@@ -1135,6 +1180,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                         if (page.strokes != beforeErase) push(Replace(page, beforeErase, page.strokes.toList()))
                     }
                     Mode.LASSO -> selectInLasso(nb.pages[pageIndex])
+                    Mode.LASER -> endLaser()
                     Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> endDrag(cancel = false)
                     Mode.ITEM_TAP -> if (!moved) onItemTap(pageIndex, dragItem, dragStartX, dragStartY)
                     Mode.ITEM_MOVE, Mode.ITEM_SCALE, Mode.ITEM_ROTATE -> {
@@ -1301,6 +1347,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private fun cancelAction() {
         removeCallbacks(holdToShape)
         if (mode == Mode.WRITE) wet.end()
+        if (mode == Mode.LASER) endLaser()
         if (mode == Mode.LASSO) { lassoPath.rewind(); lassoXY.clear(); selPage = -1; invalidate() }
         if (mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE) endDrag(cancel = true)
         if (mode == Mode.ITEM_MOVE || mode == Mode.ITEM_SCALE || mode == Mode.ITEM_ROTATE) notebook!!.pages[pageIndex].run {

@@ -122,6 +122,7 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Schnellnotiz (Schnelleinstellungs-Kachel und App-Shortcut, Notizbuch „Eingang“)
 - [x] Lasso erfasst auch Texte; Kopieren und Einfügen zwischen Notizbüchern
 - [x] Rückgängig für Seiten einfügen, verschieben, löschen
+- [x] Laserpointer, Papierkorb (30 Tage), PDF an Notizbuch anhängen, Teilen an YFNotes (Bild/PDF)
 
 ## 10. Risiken und offene Punkte
 
