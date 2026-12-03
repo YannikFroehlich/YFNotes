@@ -118,6 +118,8 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Bibliothek durchsuchen (Name, Ordner, Tags)
 - [x] Lesezeichen und Inhaltsverzeichnis
 - [x] Vorlage pro Seite (`papers` in `notebook.json`)
+- [x] Notizbuch duplizieren (mit Inhalt oder leer als Vorlage)
+- [x] Schnellnotiz (Schnelleinstellungs-Kachel und App-Shortcut, Notizbuch „Eingang“)
 
 ## 10. Risiken und offene Punkte
 

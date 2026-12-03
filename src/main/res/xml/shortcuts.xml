@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the app icon: "Schnellnotiz" opens the inbox notebook on an empty page. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/quick_note">
+        <intent
+            android:action="de.yfserver.notes.QUICK_NOTE"
+            android:targetPackage="de.yfserver.notes"
+            android:targetClass="de.yfserver.notes.MainActivity" />
+    </shortcut>
+</shortcuts>

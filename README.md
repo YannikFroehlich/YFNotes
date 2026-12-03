@@ -10,6 +10,8 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Suchen in der Bibliothek:** Lupe oben, sucht in Namen, Ordnern und Tags aller Notizbücher. Nochmal tippen schließt und leert die Suche.
 - **Lesezeichen:** „Inhaltsverzeichnis“ (Lesezeichen-Symbol, sonst im „…“-Menü) listet markierte Seiten, Tippen springt hin; dort die aktuelle Seite markieren, oder in der Seitenübersicht lange drücken → „Lesezeichen …“.
 - **Vorlage pro Seite:** Im Papier-Dialog „Nur Seite n“ gilt die Wahl nur für die Seite im Bild, „Alle Seiten“ für das ganze Notizbuch (setzt Einzelseiten zurück).
+- **Duplizieren:** In der Bibliothek lange drücken → „Duplizieren …“: „Mit Inhalt“ kopiert alles, „Leer (als Vorlage)“ nur Seiten, Papier, Vorlagen, PDF-Hintergründe und Lesezeichen (z. B. Wochenplan jede Woche neu).
+- **Schnellnotiz:** Kachel „Schnellnotiz“ in den Schnelleinstellungen (einmal über „Bearbeiten“ hinzufügen) oder lange auf das App-Symbol drücken. Öffnet das Notizbuch „Eingang“ auf einer leeren Seite (legt es beim ersten Mal an, hängt eine Seite an, wenn die letzte beschrieben ist).
 - **Stift-Favoriten:** Stern in der Leiste speichert den aktuellen Stift (Art, Farbe, Stärke, bis zu 8). Antippen wählt ihn, lange drücken entfernt ihn.
 - **Lineal:** Lineal-Symbol blendet es ein. Mit einem Finger verschieben, mit zwei Fingern drehen (rastet bei 0/45/90° ein). Setzt der Stift nah an einer Kante an, wird der Strich gerade an der Kante entlang gezogen. Die Striche in mm passen zum Zoom.
 - **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Bleistift (Druck macht ihn dunkler), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
