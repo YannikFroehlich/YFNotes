@@ -112,6 +112,8 @@ class Store(context: Context) {
         val j = JSONObject(File(d, "notebook.json").readText())
         val ids = j.getJSONArray("pages")
         val pdf = j.optJSONObject("pdf")
+        val papers = j.optJSONObject("papers")
+        val marks = j.optJSONObject("bookmarks")
         val pages = MutableList(ids.length()) { i ->
             val pid = ids.getLong(i)
             val f = File(d, "page-$pid.bin")
@@ -122,6 +124,8 @@ class Store(context: Context) {
                     p.pdf = ref.getString("file").takeIf { SAFE_NAME.matches(it) }
                     p.pdfPage = ref.optInt("page")
                 }
+                p.paper = papers?.optString(pid.toString())?.let { n -> Paper.entries.firstOrNull { it.name == n } }
+                p.bookmark = marks?.optString(pid.toString(), "")?.trim()?.take(MAX_BOOKMARK)?.ifEmpty { null }
             }
         }
         return Notebook(id, j.getString("name"), paperOf(j), pages, j.optBoolean("canvas")).also {
@@ -142,6 +146,8 @@ class Store(context: Context) {
     private fun snapshot(nb: Notebook, onlyChanged: Boolean): Snapshot {
         val pdf = JSONObject()
         for (p in nb.pages) p.pdf?.let { pdf.put(p.id.toString(), JSONObject().put("file", it).put("page", p.pdfPage)) }
+        val papers = JSONObject().also { j -> for (p in nb.pages) p.paper?.let { j.put(p.id.toString(), it.name) } }
+        val marks = JSONObject().also { j -> for (p in nb.pages) p.bookmark?.let { j.put(p.id.toString(), it) } }
         val meta = JSONObject()
             .put("name", nb.name)
             .put("paper", nb.paper.name)
@@ -152,10 +158,12 @@ class Store(context: Context) {
             .put("pinned", nb.pinned)
             .put("pages", JSONArray(nb.pages.map { it.id }))
             .put("pdf", pdf)
+            .put("papers", papers)
+            .put("bookmarks", marks)
             .toString()
         val changed = nb.pages.filter { !onlyChanged || saved[it.id] != it.version }.map { Triple(it.id, it.strokes.toList(), it.items.toList()) }
         val first = nb.pages.firstOrNull()
-        return Snapshot(nb.id, meta, nb.paper, nb.canvas, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
+        return Snapshot(nb.id, meta, first?.let { nb.paperOf(it) } ?: nb.paper, nb.canvas, changed, nb.pages.map { "page-${it.id}.bin" }.toSet(),
             first, first?.strokes?.toList().orEmpty(), first?.items?.toList().orEmpty(), changed.any { it.first == first?.id })
     }
 
@@ -228,6 +236,7 @@ class Store(context: Context) {
         val pages = nb.pages.map { Triple(it.strokes.toList(), it.pdf, it.pdfPage) }
         val items = nb.pages.map { it.items.toList() }
         val paper = nb.paper
+        val papers = nb.pages.map { nb.paperOf(it) }
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
@@ -249,7 +258,7 @@ class Store(context: Context) {
                     c.scale(pw / PAGE_W, pw / PAGE_W)
                     val (strokes, pdf, pdfPage) = p
                     if (pdf != null) { ink.drawPaper(c, Paper.BLANK); Pdf.draw(c, Pdf.render(pdfFile(id, pdf), pdfPage)) }
-                    else ink.drawPaper(c, paper)
+                    else ink.drawPaper(c, papers[i])
                     ink.drawContent(c, strokes, items[i])
                     doc.finishPage(page)
                 }
@@ -274,7 +283,7 @@ class Store(context: Context) {
         val items = page.items.toList()
         val pdf = page.pdf
         val pdfPage = page.pdfPage
-        val paper = nb.paper
+        val paper = nb.paperOf(page)
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
@@ -617,6 +626,7 @@ class Store(context: Context) {
 
     private companion object {
         const val MAX_TAGS = 10
+        const val MAX_BOOKMARK = 60
         fun cleanLabel(s: String) = s.trim().trimStart('#').trim().take(40)
         const val MAX_PDF_PT = 14400f // largest PDF page side
         val SAFE_NAME = Regex("[0-9]{1,20}\\.pdf")

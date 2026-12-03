@@ -115,6 +115,9 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Seitenvorlagen: Cornell, To-do, Notenlinien, Wochenplaner (pro Notizbuch wie das Papier)
 - [x] Stift-Favoriten (Art, Farbe, Stärke; pro Gerät)
 - [x] Lineal (verschieben, drehen, Stift zieht an der Kante gerade Linien)
+- [x] Bibliothek durchsuchen (Name, Ordner, Tags)
+- [x] Lesezeichen und Inhaltsverzeichnis
+- [x] Vorlage pro Seite (`papers` in `notebook.json`)
 
 ## 10. Risiken und offene Punkte
 
