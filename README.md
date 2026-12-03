@@ -6,7 +6,9 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 
 ## Bedienung
 
-- **Bibliothek:** „Neues Notizbuch“ (Name, Art: Seiten (A4) oder endlose Leinwand, Papier: leer, liniert, kariert, gepunktet). Tippen öffnet, lange drücken: umbenennen, löschen.
+- **Bibliothek:** „Neues Notizbuch“ (Name, Art: Seiten (A4) oder endlose Leinwand, Papier: leer, liniert, kariert, gepunktet; für Seiten auch die Vorlagen Cornell, To-do, Notenlinien, Wochenplaner). Tippen öffnet, lange drücken: anheften, umbenennen, in Ordner, Tags, löschen. Angeheftete stehen vorne. Sobald es Ordner oder Tags gibt, filtert eine Leiste oben („Alle“, Ordner, #Tags); ein neues Notizbuch landet im gerade gezeigten Ordner bzw. Tag.
+- **Stift-Favoriten:** Stern in der Leiste speichert den aktuellen Stift (Art, Farbe, Stärke, bis zu 8). Antippen wählt ihn, lange drücken entfernt ihn.
+- **Lineal:** Lineal-Symbol blendet es ein. Mit einem Finger verschieben, mit zwei Fingern drehen (rastet bei 0/45/90° ein). Setzt der Stift nah an einer Kante an, wird der Strich gerade an der Kante entlang gezogen. Die Striche in mm passen zum Zoom.
 - **Schreiben:** Füller (Druck macht die Linie dicker), Kugelschreiber (gleich dick), Bleistift (Druck macht ihn dunkler), Textmarker (liegt unter der Schrift). Sechs Farben, drei Stärken.
 - **Formen:** Stift am Ende eines Strichs kurz liegen lassen: aus einer krakeligen Linie, einem Kreis oder Rechteck wird eine saubere Form.
 - **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.

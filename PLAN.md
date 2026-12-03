@@ -110,6 +110,12 @@ Phase 0 erledigt am 02.12.2026: Repo `YannikFroehlich/YFNotes`, Schlüssel `~/.a
 - [x] Textfelder (Tastatur), Bilder einfügen (verschieben, Größe, drehen, Lasso)
 - [x] Handschrift durchsuchen (Texterkennung auf dem Gerät via ML Kit Digital Ink, de-DE)
 
+**Phase 5 – Ordnen und Werkzeuge**
+- [x] Ordner, Tags und Anheften in der Bibliothek (in `notebook.json`, synchronisiert)
+- [x] Seitenvorlagen: Cornell, To-do, Notenlinien, Wochenplaner (pro Notizbuch wie das Papier)
+- [x] Stift-Favoriten (Art, Farbe, Stärke; pro Gerät)
+- [x] Lineal (verschieben, drehen, Stift zieht an der Kante gerade Linien)
+
 ## 10. Risiken und offene Punkte
 
 - **Play Protect:** YFNotes braucht keine besonderen Rechte, sollte also nur den normalen „App scannen“-Dialog bekommen, nicht den harten Block wie der Store selbst.

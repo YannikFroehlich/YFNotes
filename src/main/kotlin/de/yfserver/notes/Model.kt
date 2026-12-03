@@ -7,8 +7,13 @@ import java.io.IOException
 /** Pen kinds. The ordinal is stored in the page files: only append. */
 enum class Tool { PEN, BALLPOINT, HIGHLIGHTER, PENCIL }
 
-/** Page backgrounds. The name is stored in notebook.json. */
-enum class Paper { BLANK, LINED, GRID, DOTS }
+/**
+ * Page backgrounds. The name is stored in notebook.json (an older app reads unknown names as LINED).
+ * The first [PATTERNS] repeat endlessly (canvas too); the rest are page templates for A4 pages only.
+ */
+enum class Paper { BLANK, LINED, GRID, DOTS, CORNELL, TODO, MUSIC, WEEK;
+    companion object { const val PATTERNS = 4 }
+}
 
 /**
  * One stroke in page coordinates (A4 page = [PAGE_W] x [PAGE_H] units, 4 units per mm).
@@ -114,6 +119,10 @@ class Page(val id: Long, val strokes: MutableList<Stroke> = ArrayList(), val ite
 /** [canvas]: endless canvas (one unbounded page) instead of A4 pages; fixed when the notebook is made. */
 class Notebook(val id: Long, var name: String, var paper: Paper, val pages: MutableList<Page>, val canvas: Boolean = false) {
     var modified = System.currentTimeMillis()
+    /** Library order: folder ("" = none), tags, pinned to the top. Only changed from the library, kept by every save. */
+    var folder = ""
+    var tags: List<String> = emptyList()
+    var pinned = false
 }
 
 const val PAGE_W = 840f  // A4 portrait, 4 units per mm

@@ -37,9 +37,13 @@ private const val AUTOSAVE_DELAY_MS = 800L
 private const val PICK_PDF = 1
 private const val PICK_IMAGE = 4
 private val TEXT_SIZES = floatArrayOf(18f, 26f, 40f) // page units (4.5, 6.5, 10 mm), by pen size
+private const val MAX_FAVORITES = 8
+private val TOOL_NAMES = mapOf(Tool.PEN to "Füller", Tool.BALLPOINT to "Kugelschreiber", Tool.PENCIL to "Bleistift", Tool.HIGHLIGHTER to "Textmarker")
+private val TOOL_ICONS = mapOf(Tool.PEN to R.drawable.ic_feather, Tool.BALLPOINT to R.drawable.ic_pen, Tool.PENCIL to R.drawable.ic_pencil, Tool.HIGHLIGHTER to R.drawable.ic_brush)
 private const val BACKUP_TO = 2
 private const val RESTORE_FROM = 3
-private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert", Paper.GRID to "Kariert", Paper.DOTS to "Gepunktet")
+private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert", Paper.GRID to "Kariert", Paper.DOTS to "Gepunktet",
+    Paper.CORNELL to "Cornell", Paper.TODO to "To-do", Paper.MUSIC to "Notenlinien", Paper.WEEK to "Wochenplaner")
 
 /**
  * Two screens in one activity, built in code like YFPaint: the library (grid of notebooks) and the editor
@@ -133,6 +137,10 @@ class MainActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
         }
+        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(24), px(4), px(24), px(8)) }
+        val filterScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(filters)
+        }
         val empty = TextView(this).apply {
             text = "Noch keine Notizbücher. Oben rechts eins anlegen."
             setTextColor(MUTED); textSize = 16f; setPadding(px(24), px(24), px(24), px(24)); visibility = View.GONE
@@ -143,16 +151,42 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(header)
+                addView(filterScroll)
                 addView(empty)
                 addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     setMargins(px(16), 0, px(16), px(24))
                 })
             })
         })
-        store.list { list -> ui.post {
+        store.list { all -> ui.post {
             if (open != null) return@post
+            libraryList = all
+            val folders = all.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+            val tags = all.flatMap { it.tags }.distinct().sorted()
+            // A filter whose folder or tag is gone (moved, synced away) falls back to all.
+            if (libFilter.startsWith("f:") && libFilter.drop(2) !in folders || libFilter.startsWith("t:") && libFilter.drop(2) !in tags) libFilter = ""
+            filters.removeAllViews()
+            filterScroll.visibility = if (folders.isEmpty() && tags.isEmpty()) View.GONE else View.VISIBLE
+            for ((key, label) in listOf("" to "Alle") + folders.map { "f:$it" to it } + tags.map { "t:$it" to "#$it" }) filters.addView(TextView(this).apply {
+                text = label; textSize = 14f; setPadding(px(14), px(7), px(14), px(7))
+                if (key.startsWith("f:")) {
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0); compoundDrawablePadding = px(6)
+                }
+                val on = key == libFilter
+                background = rounded(if (on) ACCENT else RAISED, px(16))
+                setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
+                compoundDrawableTintList = ColorStateList.valueOf(if (on) getColor(R.color.on_accent) else MUTED)
+                springy(0.95f)
+                setOnClickListener { libFilter = key; showLibrary(sync = false) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
+            val list = when {
+                libFilter.startsWith("f:") -> all.filter { it.folder == libFilter.drop(2) }
+                libFilter.startsWith("t:") -> all.filter { libFilter.drop(2) in it.tags }
+                else -> all
+            }
             grid.layoutTransition = null
             grid.removeAllViews()
+            if (all.isNotEmpty()) empty.text = "Hier ist noch nichts. „Neues Notizbuch“ legt eins hier an."
             empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
             val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
             for ((k, info) in list.withIndex()) {
@@ -181,15 +215,33 @@ class MainActivity : Activity() {
         addView(thumb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             height = ((resources.displayMetrics.widthPixels / 3) * PAGE_H / PAGE_W).toInt().coerceAtMost(px(300))
         })
-        addView(TextView(context).apply { text = info.name; setTextColor(TEXT); textSize = 16f; setPadding(px(4), px(8), px(4), 0); maxLines = 1 })
         addView(TextView(context).apply {
-            text = "${if (info.canvas) "Leinwand" else if (info.pages == 1) "1 Seite" else "${info.pages} Seiten"} · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified))}"
-            setTextColor(MUTED); textSize = 13f; setPadding(px(4), 0, px(4), 0)
+            text = info.name; setTextColor(TEXT); textSize = 16f; setPadding(px(4), px(8), px(4), 0); maxLines = 1
+            if (info.pinned) {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_pin, 0, 0, 0); compoundDrawablePadding = px(4)
+                compoundDrawableTintList = ColorStateList.valueOf(ACCENT)
+            }
+        })
+        addView(TextView(context).apply {
+            text = listOfNotNull(
+                info.folder.takeIf { it.isNotEmpty() && !libFilter.startsWith("f:") },
+                if (info.canvas) "Leinwand" else if (info.pages == 1) "1 Seite" else "${info.pages} Seiten",
+                DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(info.modified)),
+            ).joinToString(" · ")
+            setTextColor(MUTED); textSize = 13f; setPadding(px(4), 0, px(4), 0); maxLines = 1
+        })
+        if (info.tags.isNotEmpty()) addView(TextView(context).apply {
+            text = info.tags.joinToString(" ") { "#$it" }; setTextColor(ACCENT); textSize = 13f; setPadding(px(4), 0, px(4), 0); maxLines = 1
         })
         setOnClickListener { flyOpen(info, thumb) }
         setOnLongClickListener { v ->
             PopupMenu(context, v).apply {
+                menu.add(if (info.pinned) "Lösen" else "Anheften").setOnMenuItemClickListener {
+                    store.setPinned(info.id, !info.pinned) { ui.post { showLibrary(sync = false) } }; true
+                }
                 menu.add("Umbenennen").setOnMenuItemClickListener { rename(info); true }
+                menu.add("In Ordner …").setOnMenuItemClickListener { chooseFolder(info); true }
+                menu.add("Tags …").setOnMenuItemClickListener { editTags(info); true }
                 menu.add("Löschen").setOnMenuItemClickListener { confirmDelete(info); true }
                 show()
             }
@@ -202,34 +254,89 @@ class MainActivity : Activity() {
         var paper = Paper.LINED
         var canvas = false
         /** One row of choice chips; [picked] tells which label is on. */
+        val refreshAll = ArrayList<() -> Unit>()
         fun chips(labels: List<String>, picked: () -> Int, pick: (Int) -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12), 0, 0)
-            fun refresh() { for (i in 0 until childCount) (getChildAt(i) as TextView).let { chip ->
+            refreshAll += { for (i in 0 until childCount) (getChildAt(i) as TextView).let { chip ->
                 val on = i == picked()
                 chip.background = rounded(if (on) ACCENT else RAISED, px(16))
                 chip.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
             } }
             for ((i, l) in labels.withIndex()) addView(TextView(context).apply {
                 text = l; setPadding(px(14), px(8), px(14), px(8)); textSize = 14f
-                setOnClickListener { pick(i); refresh() }
+                setOnClickListener { pick(i); refreshAll.forEach { it() } }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
-            refresh()
         }
-        val kinds = chips(listOf("Seiten (A4)", "Endlose Leinwand"), { if (canvas) 1 else 0 }) { canvas = it == 1 }
-        val papers = chips(Paper.entries.map { PAPER_NAMES.getValue(it) }, { paper.ordinal }) { paper = Paper.entries[it] }
+        var templates: View? = null
+        val kinds = chips(listOf("Seiten (A4)", "Endlose Leinwand"), { if (canvas) 1 else 0 }) {
+            canvas = it == 1
+            if (canvas && paper.ordinal >= Paper.PATTERNS) paper = Paper.LINED // templates are A4 pages
+            templates?.visibility = if (canvas) View.GONE else View.VISIBLE
+        }
+        val all = Paper.entries
+        val papers = chips(all.take(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) }, { paper.ordinal }) { paper = all[it] }
+        templates = chips(all.drop(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) }, { paper.ordinal - Paper.PATTERNS }) { paper = all[Paper.PATTERNS + it] }
+        refreshAll.forEach { it() }
+        val filter = libFilter
         AlertDialog.Builder(this)
             .setTitle("Neues Notizbuch")
             .setView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(px(24), px(8), px(24), 0)
-                addView(name); addView(kinds); addView(papers)
+                addView(name); addView(kinds); addView(papers); addView(templates)
             })
             .setPositiveButton("Anlegen") { _, _ ->
-                val nb = store.create(name.text.toString().trim().ifEmpty { "Notizbuch" }, paper, canvas)
+                // Made inside the folder or tag the library shows, so it doesn't vanish from view.
+                val nb = store.create(name.text.toString().trim().ifEmpty { "Notizbuch" }, paper, canvas,
+                    folder = if (filter.startsWith("f:")) filter.drop(2) else "", tags = if (filter.startsWith("t:")) listOf(filter.drop(2)) else emptyList())
                 store.loaded(nb)
                 showEditor(nb)
             }
             .setNegativeButton("Abbrechen", null)
             .show()
+    }
+
+    /** Library filter: "" all, "f:<folder>" or "t:<tag>"; kept across starts. */
+    private var libFilter: String
+        get() = prefs.getString("library_filter", "") ?: ""
+        set(v) { prefs.edit().putString("library_filter", v).apply() }
+    private var libraryList: List<NotebookInfo> = emptyList()
+
+    private fun chooseFolder(info: NotebookInfo) {
+        val folders = libraryList.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+        val labels = listOf("Kein Ordner") + folders + "Neuer Ordner …"
+        fun put(f: String) = store.setFolder(info.id, f) { ui.post { showLibrary(sync = false) } }
+        AlertDialog.Builder(this).setTitle("„${info.name}“ in Ordner")
+            .setSingleChoiceItems(labels.toTypedArray(), if (info.folder.isEmpty()) 0 else folders.indexOf(info.folder) + 1) { d, i ->
+                d.dismiss()
+                when (i) {
+                    0 -> put("")
+                    labels.size - 1 -> {
+                        val name = EditText(this).apply { hint = "Name des Ordners"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+                        AlertDialog.Builder(this).setTitle("Neuer Ordner")
+                            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(name) })
+                            .setPositiveButton("OK") { _, _ -> name.text.toString().trim().takeIf { it.isNotEmpty() }?.let { put(it) } }
+                            .setNegativeButton("Abbrechen", null).show()
+                        name.requestFocus()
+                    }
+                    else -> put(folders[i - 1])
+                }
+            }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun editTags(info: NotebookInfo) {
+        val field = EditText(this).apply {
+            setText(info.tags.joinToString(", ")); setSelection(text.length)
+            hint = "z. B. Uni, Mathe"; inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val known = libraryList.flatMap { it.tags }.distinct().sorted()
+        AlertDialog.Builder(this).setTitle("Tags für „${info.name}“")
+            .setMessage(if (known.isEmpty()) "Mit Komma trennen." else "Mit Komma trennen. Vorhanden: ${known.joinToString(", ")}")
+            .setView(FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(field) })
+            .setPositiveButton("OK") { _, _ ->
+                store.setTags(info.id, field.text.split(',')) { ui.post { showLibrary(sync = false) } }
+            }
+            .setNegativeButton("Abbrechen", null).show()
     }
 
     private fun rename(info: NotebookInfo) {
@@ -407,12 +514,7 @@ class MainActivity : Activity() {
             if (isHighlighter) {
                 view.tool = lastPenTool
                 view.color = lastPenColor
-                note(when (lastPenTool) {
-                    Tool.PEN -> "Füller"
-                    Tool.BALLPOINT -> "Kugelschreiber"
-                    Tool.PENCIL -> "Bleistift"
-                    Tool.HIGHLIGHTER -> "Textmarker"
-                })
+                note(TOOL_NAMES.getValue(lastPenTool))
             } else {
                 if (!view.eraser && !view.lasso && !view.textTool) {
                     lastPenTool = view.tool
@@ -548,10 +650,7 @@ class MainActivity : Activity() {
                     show(b)
                 }
             }
-        tool(R.drawable.ic_feather, "Füller", Tool.PEN)
-        tool(R.drawable.ic_pen, "Kugelschreiber", Tool.BALLPOINT)
-        tool(R.drawable.ic_pencil, "Bleistift", Tool.PENCIL)
-        tool(R.drawable.ic_brush, "Textmarker", Tool.HIGHLIGHTER)
+        for (t in listOf(Tool.PEN, Tool.BALLPOINT, Tool.PENCIL, Tool.HIGHLIGHTER)) tool(TOOL_ICONS.getValue(t), TOOL_NAMES.getValue(t), t)
         val dot = android.graphics.drawable.InsetDrawable( // small dot: area eraser
             GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, px(29), px(29), px(5), px(5))
         tool(R.drawable.ic_eraser, "Radierer", null) { b ->
@@ -596,6 +695,61 @@ class MainActivity : Activity() {
                 background = if (sized && view.size == s) rounded(RAISED, px(12)) else null
             }
         }, LinearLayout.LayoutParams(px(40), px(40)))
+        row.addView(divider())
+        val favs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(favs)
+        fillFavorites(favs)
+        row.addView(iconButton(R.drawable.ic_star, "Aktuellen Stift als Favorit speichern") {
+            val f = Favorite(view.tool, view.color, view.size)
+            val list = favorites
+            when {
+                view.eraser || view.lasso || view.textTool -> note("Erst einen Stift wählen")
+                f in list -> note("Schon gespeichert")
+                list.size >= MAX_FAVORITES -> note("Höchstens $MAX_FAVORITES Favoriten. Lange drücken entfernt einen.")
+                else -> { favorites = list + f; fillFavorites(favs); note("Favorit gespeichert") }
+            }
+        })
+        row.addView(divider())
+        row.addView(iconButton(R.drawable.ic_ruler, "Lineal: mit Fingern verschieben und drehen, Stift an der Kante zieht gerade Linien") {
+            view.ruler = !view.ruler
+            refreshTools()
+        }.also { b -> refreshers += { b.background = if (view.ruler) rounded(RAISED, px(12)) else null } })
+    }
+
+    /** A saved pen: tool, color and width, picked with one tap. */
+    private data class Favorite(val tool: Tool, val color: Int, val size: Float)
+
+    /** Stored as "tool,color,size;…" in the prefs; unreadable entries are dropped. */
+    private var favorites: List<Favorite>
+        get() = (prefs.getString("pen_favorites", "") ?: "").split(';').mapNotNull { e ->
+            val f = e.split(',')
+            if (f.size != 3) return@mapNotNull null
+            val tool = f[0].toIntOrNull()?.let { Tool.entries.getOrNull(it) } ?: return@mapNotNull null
+            Favorite(tool, f[1].toIntOrNull() ?: return@mapNotNull null, f[2].toFloatOrNull()?.takeIf { w -> Ink.WIDTHS.any { it == w } } ?: return@mapNotNull null)
+        }.take(MAX_FAVORITES)
+        set(v) { prefs.edit().putString("pen_favorites", v.joinToString(";") { "${it.tool.ordinal},${it.color},${it.size}" }).apply() }
+
+    private fun fillFavorites(row: LinearLayout) {
+        val view = noteView ?: return
+        row.removeAllViews()
+        for (f in favorites) row.addView(iconButton(TOOL_ICONS.getValue(f.tool), "${TOOL_NAMES.getValue(f.tool)}, Stärke ${Ink.WIDTHS.indexOfFirst { it == f.size } + 1}") {
+            view.tool = f.tool; view.color = f.color; view.size = f.size
+            view.eraser = false; view.lasso = false; view.textTool = false
+            view.clearSelection(); view.invalidate()
+            refreshTools()
+        }.apply {
+            imageTintList = ColorStateList.valueOf(f.color)
+            val d = 4 + 2 * Ink.WIDTHS.indexOfFirst { it == f.size } // dot: the width
+            foreground = android.graphics.drawable.InsetDrawable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) },
+                px(36 - d), px(36 - d), px(4), px(4))
+            setOnLongClickListener {
+                favorites = favorites - f; fillFavorites(row); note("Favorit entfernt"); true
+            }
+            refreshers += {
+                val on = !view.eraser && !view.lasso && !view.textTool && view.tool == f.tool && view.color == f.color && view.size == f.size
+                background = if (on) rounded(RAISED, px(12)) else null
+            }
+        })
     }
 
     private fun refreshTools() {
@@ -653,8 +807,8 @@ class MainActivity : Activity() {
     }
 
     private fun choosePaper(nb: Notebook) {
-        val all = Paper.entries
-        AlertDialog.Builder(this).setTitle("Papier")
+        val all = if (nb.canvas) Paper.entries.take(Paper.PATTERNS) else Paper.entries
+        AlertDialog.Builder(this).setTitle(if (nb.canvas) "Papier" else "Papier und Vorlagen")
             .setSingleChoiceItems(all.map { PAPER_NAMES[it] }.toTypedArray(), all.indexOf(nb.paper)) { d, i ->
                 nb.paper = all[i]
                 nb.pages.forEach { it.version++ } // all pages (and the thumbnail) are written again
