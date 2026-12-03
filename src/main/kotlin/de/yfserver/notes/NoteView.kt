@@ -230,7 +230,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     /** Scrolls so page i's top is just below the toolbar. */
     fun showPage(i: Int) {
         scroller.forceFinished(true)
-        scrollY0 = resources.displayMetrics.density * 72 - pageTop(i) * scale
+        scrollY0 = insetTop + PAGE_GAP * scale - pageTop(i) * scale
         clampScroll()
         invalidate()
     }
@@ -258,11 +258,24 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private fun fitScale() = if (width > 0) width * 0.92f / PAGE_W else 1f
     private fun contentHeight() = (notebook?.pages?.size ?: 1) * (PAGE_H + PAGE_GAP) - PAGE_GAP
 
+    // Screen space covered by the floating bars (px): pages are laid out and centered between them.
+    private var insetTop = 0f
+    private var insetBottom = 0f
+
+    /** The bars moved or changed size: keep the content where it was relative to the free area. */
+    fun setInsets(top: Float, bottom: Float) {
+        if (top == insetTop && bottom == insetBottom) return
+        scrollY0 += top - insetTop
+        insetTop = top; insetBottom = bottom
+        clampScroll()
+        invalidate()
+    }
+
     fun fitWidth() {
         if (width == 0) return
         scale = fitScale()
         scrollX0 = (width - PAGE_W * scale) / 2
-        scrollY0 = PAGE_GAP * scale
+        scrollY0 = insetTop + PAGE_GAP * scale
         clampScroll()
     }
 
@@ -288,7 +301,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val ch = contentHeight() * scale
         val pad = PAGE_GAP * scale
         scrollX0 = if (cw + 2 * pad <= width) (width - cw) / 2 else scrollX0.coerceIn(width - cw - pad, pad)
-        scrollY0 = if (ch + 2 * pad <= height) pad else scrollY0.coerceIn(height - ch - pad, pad)
+        // Vertically between the bars: centered while everything fits, else scrolls from below the top bar to above the bottom one.
+        val free = height - insetTop - insetBottom
+        scrollY0 = if (ch + 2 * pad <= free) insetTop + (free - ch) / 2
+            else scrollY0.coerceIn(height - insetBottom - ch - pad, insetTop + pad)
     }
 
     /** Matrix from page i's coordinates to the screen. */
