@@ -1283,11 +1283,12 @@ class MainActivity : Activity() {
             { settings.antiAliasing },
             { settings.antiAliasing = it },
         )
-        toggle(
-            "Strichglättung (Kurven)",
-            "Verbindet Stiftpunkte als weiche Kurven statt gerader Teilstücke.",
-            { settings.strokeSmoothing },
-            { settings.strokeSmoothing = it },
+        choice(
+            "Strichglättung",
+            "Glättet Zittern und verbindet Punkte zu weichen Kurven.",
+            SmoothLevel.entries.map { it.label to it },
+            { settings.smoothLevel },
+            { settings.smoothLevel = it },
         )
         toggle(
             "Automatische Formerkennung",

@@ -99,6 +99,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var eraserRadiusDp = ERASER_RADIUS_DP
     var showEraserCursor = true
     var rulerSnap = true
+    var smoothLevel = SmoothLevel.MEDIUM
 
     fun applySettings(s: Settings, resetEraserMode: Boolean = false) {
         fingerScrolls = s.fingerScrolls
@@ -111,10 +112,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         eraserRadiusDp = s.eraserRadiusDp
         showEraserCursor = s.showEraserCursor
         rulerSnap = s.rulerSnap
-        val renderChanged = ink.antiAliasing != s.antiAliasing || ink.strokeSmoothing != s.strokeSmoothing
+        smoothLevel = s.smoothLevel
+        val renderChanged = ink.antiAliasing != s.antiAliasing || ink.strokeSmoothing != s.smoothLevel.curves
         ink.antiAliasing = s.antiAliasing
-        ink.strokeSmoothing = s.strokeSmoothing
-        wet.setRendering(s.antiAliasing, s.strokeSmoothing)
+        ink.strokeSmoothing = s.smoothLevel.curves
+        wet.setRendering(s.antiAliasing, s.smoothLevel.curves)
         if (renderChanged) { nodes.clear(); tiles.clear() }
         invalidate()
     }
@@ -1362,6 +1364,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private fun addPoint(x: Float, y: Float, pressure: Float, tilt: Float = 0f) {
         if (rulerEdge.isNaN()) { tmp[0] = x; tmp[1] = y } else snapToRuler(x, y)
         toPage.mapPoints(tmp)
+        if (n > 0 && rulerEdge.isNaN() && smoothLevel.ema > 0f) {
+            val a = smoothLevel.ema
+            tmp[0] = a * pts[3 * n - 3] + (1f - a) * tmp[0]
+            tmp[1] = a * pts[3 * n - 2] + (1f - a) * tmp[1]
+        }
         // Skip points closer than ~a quarter screen pixel: they add nothing but file size.
         if (n > 0 && hypot(tmp[0] - pts[3 * n - 3], tmp[1] - pts[3 * n - 2]) < 0.25f / scale) return
         val p = pressureSmoothing * lastP + (1 - pressureSmoothing) * pressure
@@ -1381,7 +1388,21 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         moveStroke(e, predict = false)
         val w = if (tool == Tool.HIGHLIGHTER) Ink.HIGHLIGHTER_WIDTH else size
         val tilts = if (tool == Tool.PENCIL && hasTilt && !shaped) strokeTilts.copyOf(n) else null
-        val s = Stroke(tool, color, w, pts.copyOf(n * 3), tilts)
+        val out = pts.copyOf(n * 3)
+        if (!shaped && rulerEdge.isNaN() && smoothLevel.passes > 0 && n >= 3) {
+            val buf = FloatArray(n * 2)
+            repeat(smoothLevel.passes) {
+                for (i in 1 until n - 1) {
+                    buf[2 * i] = 0.25f * out[3 * (i - 1)] + 0.5f * out[3 * i] + 0.25f * out[3 * (i + 1)]
+                    buf[2 * i + 1] = 0.25f * out[3 * (i - 1) + 1] + 0.5f * out[3 * i + 1] + 0.25f * out[3 * (i + 1) + 1]
+                }
+                for (i in 1 until n - 1) {
+                    out[3 * i] = buf[2 * i]
+                    out[3 * i + 1] = buf[2 * i + 1]
+                }
+            }
+        }
+        val s = Stroke(tool, color, w, out, tilts)
         val page = nb.pages[pageIndex]
         page.strokes.add(s)
         push(Add(page, s)) // invalidates: the page shows the stroke in the same frame the overlay leaves

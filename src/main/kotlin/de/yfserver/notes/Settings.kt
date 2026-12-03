@@ -11,6 +11,19 @@ enum class PenButtonAction(val label: String) {
 }
 
 /**
+ * Stroke smoothing level:
+ * - [ema]: live coordinate EMA weight (share of previous point kept, like StreamLine; 0 = raw).
+ * - [passes]: endpoint-preserving Laplacian smoothing passes applied on pen-up to remove remaining jitter.
+ * - [curves]: draw quadratic Bézier curves instead of straight polygonal segments.
+ */
+enum class SmoothLevel(val label: String, val ema: Float, val passes: Int, val curves: Boolean) {
+    OFF("Aus", 0f, 0, false),
+    LOW("Niedrig", 0.25f, 1, true),
+    MEDIUM("Mittel", 0.48f, 3, true),
+    HIGH("Hoch", 0.68f, 6, true),
+}
+
+/**
  * Persistent user settings stored in SharedPreferences ("yfnotes").
  * Every setting takes effect immediately in NoteView and MainActivity.
  */
@@ -31,10 +44,14 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean("anti_aliasing", true)
         set(v) { prefs.edit().putBoolean("anti_aliasing", v).apply() }
 
-    /** Quadratic curve smoothing on strokes instead of straight polygonal segments. */
-    var strokeSmoothing: Boolean
-        get() = prefs.getBoolean("stroke_smoothing", true)
-        set(v) { prefs.edit().putBoolean("stroke_smoothing", v).apply() }
+    /** Stroke smoothing strength (off / low / medium / high). */
+    var smoothLevel: SmoothLevel
+        get() {
+            val saved = prefs.getString("smooth_level", null)
+            if (saved != null) return runCatching { SmoothLevel.valueOf(saved) }.getOrDefault(SmoothLevel.MEDIUM)
+            return if (prefs.getBoolean("stroke_smoothing", true)) SmoothLevel.MEDIUM else SmoothLevel.OFF
+        }
+        set(v) { prefs.edit().putString("smooth_level", v.name).apply() }
 
     /** Action for a short hover click on the S Pen side button. */
     var penButtonAction: PenButtonAction
@@ -105,6 +122,7 @@ class Settings(private val prefs: SharedPreferences) {
             .remove("motion_prediction")
             .remove("anti_aliasing")
             .remove("stroke_smoothing")
+            .remove("smooth_level")
             .remove("pen_button_action")
             .remove("pressure_smoothing")
             .remove("finger_tap_undo")
