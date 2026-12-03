@@ -24,7 +24,10 @@ import java.util.zip.ZipOutputStream
 import kotlin.math.ceil
 
 /** What the library shows of a notebook without loading its strokes. */
-class NotebookInfo(val id: Long, val name: String, val paper: Paper, val modified: Long, val pages: Int, val thumb: File, val canvas: Boolean)
+class NotebookInfo(
+    val id: Long, val name: String, val paper: Paper, val modified: Long, val pages: Int, val thumb: File, val canvas: Boolean,
+    val folder: String = "", val tags: List<String> = emptyList(), val pinned: Boolean = false,
+)
 
 /**
  * Notebooks on disk: `filesDir/notebooks/<id>/` with `notebook.json` (name, paper, page ids, PDF backgrounds),
@@ -82,18 +85,19 @@ class Store(context: Context) {
             val id = d.name.toLongOrNull() ?: return@mapNotNull null
             try {
                 val j = JSONObject(File(d, "notebook.json").readText())
-                NotebookInfo(id, j.getString("name"), paperOf(j), j.optLong("modified"), j.getJSONArray("pages").length(), File(d, "thumb.png"), j.optBoolean("canvas"))
+                NotebookInfo(id, j.getString("name"), paperOf(j), j.optLong("modified"), j.getJSONArray("pages").length(), File(d, "thumb.png"), j.optBoolean("canvas"),
+                    folderOf(j), tagsOf(j), j.optBoolean("pinned"))
             } catch (e: Exception) {
                 Log.w("Store", "notebook $id unreadable: $e")
                 null
             }
-        }.orEmpty().sortedByDescending { it.modified }
+        }.orEmpty().sortedWith(compareByDescending<NotebookInfo> { it.pinned }.thenByDescending { it.modified })
         done(out)
     }
 
-    fun create(name: String, paper: Paper, canvas: Boolean): Notebook {
+    fun create(name: String, paper: Paper, canvas: Boolean, folder: String = "", tags: List<String> = emptyList()): Notebook {
         val id = System.currentTimeMillis()
-        val nb = Notebook(id, name, paper, mutableListOf(Page(id)), canvas)
+        val nb = Notebook(id, name, paper, mutableListOf(Page(id)), canvas).also { it.folder = folder; it.tags = tags }
         save(nb)
         return nb
     }
@@ -120,7 +124,9 @@ class Store(context: Context) {
                 }
             }
         }
-        return Notebook(id, j.getString("name"), paperOf(j), pages, j.optBoolean("canvas")).also { it.modified = j.optLong("modified") }
+        return Notebook(id, j.getString("name"), paperOf(j), pages, j.optBoolean("canvas")).also {
+            it.modified = j.optLong("modified"); it.folder = folderOf(j); it.tags = tagsOf(j); it.pinned = j.optBoolean("pinned")
+        }
     }
 
     /** Call after load on the UI thread: everything as loaded counts as saved. */
@@ -141,6 +147,9 @@ class Store(context: Context) {
             .put("paper", nb.paper.name)
             .put("canvas", nb.canvas)
             .put("modified", nb.modified)
+            .put("folder", nb.folder)
+            .put("tags", JSONArray(nb.tags))
+            .put("pinned", nb.pinned)
             .put("pages", JSONArray(nb.pages.map { it.id }))
             .put("pdf", pdf)
             .toString()
@@ -172,13 +181,19 @@ class Store(context: Context) {
         d.listFiles { f -> f.name.startsWith("page-") && f.name !in s.keep }?.forEach { it.delete() } // deleted pages
     }
 
-    fun rename(id: Long, name: String, done: () -> Unit) = queue.execute {
+    fun rename(id: Long, name: String, done: () -> Unit) = editMeta(id, done) { it.put("name", name) }
+    fun setFolder(id: Long, folder: String, done: () -> Unit) = editMeta(id, done) { it.put("folder", cleanLabel(folder)) }
+    fun setTags(id: Long, tags: List<String>, done: () -> Unit) = editMeta(id, done) { it.put("tags", JSONArray(tags.map(::cleanLabel).filter { t -> t.isNotEmpty() }.distinct().take(MAX_TAGS))) }
+    fun setPinned(id: Long, pinned: Boolean, done: () -> Unit) = editMeta(id, done) { it.put("pinned", pinned) }
+
+    /** Library-side change of a closed notebook's notebook.json; bumps modified so sync carries it. */
+    private fun editMeta(id: Long, done: () -> Unit, change: (JSONObject) -> Unit) = queue.execute {
         try {
             val f = File(dir(id), "notebook.json")
-            val j = JSONObject(f.readText()).put("name", name).put("modified", System.currentTimeMillis()) // sync sees the rename
+            val j = JSONObject(f.readText()).also(change).put("modified", System.currentTimeMillis())
             writeAtomic(f) { it.writeText(j.toString()) }
         } catch (e: Exception) {
-            Log.w("Store", "rename $id failed: $e")
+            Log.w("Store", "edit $id failed: $e")
         }
         done()
     }
@@ -564,6 +579,10 @@ class Store(context: Context) {
     }
 
     private fun paperOf(j: JSONObject) = runCatching { Paper.valueOf(j.optString("paper")) }.getOrDefault(Paper.LINED)
+    // notebook.json may come from a backup or the server: labels are cut to size, not trusted.
+    private fun folderOf(j: JSONObject) = cleanLabel(j.optString("folder"))
+    private fun tagsOf(j: JSONObject) = j.optJSONArray("tags")?.let { a -> List(minOf(a.length(), MAX_TAGS)) { cleanLabel(a.optString(it)) } }
+        ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
 
     /** Canvas content in area [a] at f output units per page unit, from (0, 0) of [c]. */
     private fun drawCanvasArea(c: Canvas, f: Float, a: RectF, paper: Paper, strokes: List<Stroke>, items: List<Item>) {
@@ -597,6 +616,8 @@ class Store(context: Context) {
     }
 
     private companion object {
+        const val MAX_TAGS = 10
+        fun cleanLabel(s: String) = s.trim().trimStart('#').trim().take(40)
         const val MAX_PDF_PT = 14400f // largest PDF page side
         val SAFE_NAME = Regex("[0-9]{1,20}\\.pdf")
         val BACKUP_ENTRY = Regex("[0-9]{1,20}/(notebook\\.json|thumb\\.png|page-[0-9]{1,20}\\.bin|pdf/[0-9]{1,20}\\.pdf|img/[0-9]{1,20}\\.jpg)")

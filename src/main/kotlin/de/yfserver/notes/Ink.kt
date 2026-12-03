@@ -34,6 +34,8 @@ class Ink {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val paperPaint = Paint().apply { color = PAPER }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = LINE; strokeWidth = 1.2f }
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FRAME; strokeWidth = 2f; style = Paint.Style.STROKE }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FRAME; textSize = 20f; isFakeBoldText = true }
     private val path = Path()
 
     fun drawPaper(c: Canvas, paper: Paper) {
@@ -62,6 +64,53 @@ class Ink {
                 linePaint.strokeWidth = 1.2f
                 linePaint.strokeCap = Paint.Cap.BUTT
             }
+            else -> drawTemplate(c, paper)
+        }
+    }
+
+    /** A4 page templates (page units, 4 per mm). */
+    private fun drawTemplate(c: Canvas, paper: Paper) {
+        fun lines(l: Float, r: Float, from: Float, to: Float, step: Float = LINE_SPACING) {
+            var y = from; while (y <= to) { c.drawLine(l, y, r, y, linePaint); y += step }
+        }
+        when (paper) {
+            Paper.CORNELL -> { // cue column left, notes right, summary at the bottom
+                val head = 120f; val cue = 250f; val sum = PAGE_H - 240f
+                lines(40f, PAGE_W - 40f, head + LINE_SPACING, sum - 16f)
+                lines(40f, PAGE_W - 40f, sum + LINE_SPACING, PAGE_H - 40f)
+                c.drawLine(40f, head, PAGE_W - 40f, head, framePaint)
+                c.drawLine(cue, head, cue, sum, framePaint)
+                c.drawLine(40f, sum, PAGE_W - 40f, sum, framePaint)
+                c.drawText("Zusammenfassung", 48f, sum + 26f, labelPaint)
+            }
+            Paper.TODO -> { // rows with a check box each
+                val row = 48f
+                c.drawLine(40f, 120f, PAGE_W - 40f, 120f, framePaint)
+                var y = 120f + row
+                while (y <= PAGE_H - 40f) {
+                    c.drawLine(40f, y, PAGE_W - 40f, y, linePaint)
+                    c.drawRoundRect(52f, y - 34f, 76f, y - 10f, 4f, 4f, framePaint)
+                    y += row
+                }
+            }
+            Paper.MUSIC -> { // staves of five lines, 2.5 mm apart
+                val gap = 10f; val staff = 4 * gap; val step = staff + 56f
+                var y = 120f
+                while (y + staff <= PAGE_H - 40f) {
+                    for (k in 0..4) c.drawLine(60f, y + k * gap, PAGE_W - 60f, y + k * gap, framePaint)
+                    y += step
+                }
+            }
+            Paper.WEEK -> { // 2 x 4 boxes: Monday to Sunday and notes
+                val top = 96f; val l = 40f; val w = (PAGE_W - 80f) / 2; val h = (PAGE_H - 40f - top) / 4
+                for (k in 0 until 8) {
+                    val x = l + (k % 2) * w; val y = top + (k / 2) * h
+                    lines(x + 12f, x + w - 12f, y + 64f, y + h - 12f)
+                    c.drawRect(x, y, x + w, y + h, framePaint)
+                    c.drawText(WEEK_DAYS[k], x + 14f, y + 30f, labelPaint)
+                }
+            }
+            else -> {}
         }
     }
 
@@ -88,6 +137,7 @@ class Ink {
                 linePaint.strokeWidth = 1.2f
                 linePaint.strokeCap = Paint.Cap.BUTT
             }
+            else -> {} // page templates don't repeat; the canvas doesn't offer them
         }
     }
 
@@ -163,6 +213,8 @@ class Ink {
     companion object {
     const val PAPER = 0xFFFDFDFB.toInt()
     private const val LINE = 0x33607D8B
+    private const val FRAME = 0x77607D8B
+    private val WEEK_DAYS = arrayOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag", "Notizen")
     private const val LINE_SPACING = 32f // 8 mm
     private const val GRID_SPACING = 20f // 5 mm
     private const val MARGIN_TOP = 96f

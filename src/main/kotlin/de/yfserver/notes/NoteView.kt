@@ -41,6 +41,9 @@ private const val TILE = 1024f               // endless canvas: tile side in pag
 private const val CANVAS_MIN_ZOOM = 0.25f    // canvas zooms out further than pages (about 15 tiles in view)
 private const val CANVAS_LIMIT = 200_000f    // canvas extent in each direction (50 m), keeps floats precise
 // Samsung One UI sends custom MotionEvent actions when the S Pen side button is held while touching the screen.
+private const val RULER_DP = 72f             // ruler thickness on screen
+private const val RULER_SNAP_DP = 28f        // pen down this close to a ruler edge draws along it
+private const val RULER_SNAP_DEG = 2f        // ruler angle snaps to multiples of 45 degrees within this
 private const val SAMSUNG_PEN_DOWN = 211
 private const val SAMSUNG_PEN_UP = 212
 private const val SAMSUNG_PEN_MOVE = 213
@@ -79,6 +82,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onEdit: () -> Unit = {}    // the notebook changed (autosave)
     var onNote: (String) -> Unit = {}
     var onPenButtonTap: () -> Unit = {} // short click on S Pen side button while hovering (without erasing)
+    /** Ruler on the screen (not the page): fingers on it move and turn it, the pen draws straight along its edges. */
+    var ruler = false
+        set(v) {
+            if (v && !field) { rulerX = width / 2f; rulerY = height / 2f; rulerRaw = 0f; rulerDeg = 0f }
+            field = v; invalidate()
+        }
     /** Where a page's PDF background lives (set by the activity: the notebook's pdf/ folder). */
     var pdfFile: (String) -> File = { File(it) }
     /** Where a picture lives (the notebook's img/ folder). */
@@ -292,7 +301,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(context.getColor(R.color.bg))
         val nb = notebook ?: return
-        if (nb.canvas) { drawCanvas(canvas, nb); return }
+        if (nb.canvas) { drawCanvas(canvas, nb); drawRuler(canvas); return }
         for ((i, page) in nb.pages.withIndex()) {
             val top = scrollY0 + pageTop(i) * scale
             if (top > height || top + PAGE_H * scale < 0) continue
@@ -310,8 +319,93 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (nodes.size > 8) nodes.keys.retainAll(seenPages)
         seenPages.clear()
         drawEraserCursor(canvas)
+        drawRuler(canvas)
     }
     private val seenPages = HashSet<Long>()
+
+    // ---- ruler ----
+    private var rulerX = 0f
+    private var rulerY = 0f
+    private var rulerRaw = 0f // angle as the fingers turned it
+    private var rulerDeg = 0f // shown and used: rulerRaw, snapped to 45 degree steps
+    private var rulerEdge = Float.NaN // the stroke being drawn follows this edge (offset from the center line), NaN: free
+    private val rulerFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rulerTick = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.5f }
+    private val rulerText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+    /** Offset of (x, y) from the ruler's center line, across the ruler (positive: below it at 0 degrees). */
+    private fun rulerAcross(x: Float, y: Float): Float {
+        val a = Math.toRadians(rulerDeg.toDouble())
+        return (-(x - rulerX) * kotlin.math.sin(a) + (y - rulerY) * kotlin.math.cos(a)).toFloat()
+    }
+    private fun onRuler(x: Float, y: Float) = ruler && abs(rulerAcross(x, y)) <= RULER_DP * resources.displayMetrics.density / 2
+
+    /** The point on the chosen edge nearest to (x, y), into [tmp]. */
+    private fun snapToRuler(x: Float, y: Float) {
+        val a = Math.toRadians(rulerDeg.toDouble())
+        val ux = kotlin.math.cos(a).toFloat(); val uy = kotlin.math.sin(a).toFloat()
+        val along = (x - rulerX) * ux + (y - rulerY) * uy
+        tmp[0] = rulerX + ux * along - uy * rulerEdge
+        tmp[1] = rulerY + uy * along + ux * rulerEdge
+    }
+
+    private fun drawRuler(c: Canvas) {
+        if (!ruler) return
+        val d = resources.displayMetrics.density
+        val half = RULER_DP * d / 2
+        val len = 2f * hypot(width.toFloat(), height.toFloat()) // reaches past the screen at any angle
+        c.save()
+        c.translate(rulerX, rulerY)
+        c.rotate(rulerDeg)
+        rulerFill.color = (context.getColor(R.color.surface) and 0xFFFFFF) or 0xD0000000.toInt()
+        c.drawRect(-len, -half, len, half, rulerFill)
+        rulerTick.color = context.getColor(R.color.muted)
+        rulerText.color = context.getColor(R.color.text)
+        // Ticks in real page millimeters at the current zoom, mirrored on both edges.
+        val mm = 4f * scale
+        val every = if (mm >= 4f * d) 1 else if (mm * 5 >= 4f * d) 5 else 10
+        val n = (len / mm).toInt() / every * every
+        var k = -n
+        while (k <= n) {
+            val h = d * when { k % 10 == 0 -> 16f; k % 5 == 0 -> 11f; else -> 7f }
+            val x = k * mm
+            c.drawLine(x, -half, x, -half + h, rulerTick)
+            c.drawLine(x, half, x, half - h, rulerTick)
+            k += every
+        }
+        rulerText.textSize = 14f * d
+        c.drawText("${((rulerDeg % 360f + 360f) % 360f).toInt()}°", 0f, rulerText.textSize / 3, rulerText)
+        c.restore()
+    }
+
+    private var rulerLastX = 0f
+    private var rulerLastY = 0f
+    private var rulerLastAngle = 0f
+    private var rulerPointers = 0
+
+    private fun moveRuler(e: MotionEvent) {
+        val two = e.pointerCount >= 2
+        val cx = if (two) (e.getX(0) + e.getX(1)) / 2 else e.x
+        val cy = if (two) (e.getY(0) + e.getY(1)) / 2 else e.y
+        val ang = if (two) Math.toDegrees(atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat() else 0f
+        // Finger count changed: start over from here, so nothing jumps.
+        if (e.pointerCount != rulerPointers) { rulerPointers = e.pointerCount; rulerLastX = cx; rulerLastY = cy; rulerLastAngle = ang; return }
+        rulerX += cx - rulerLastX; rulerY += cy - rulerLastY
+        if (two) {
+            var da = ang - rulerLastAngle
+            if (da > 180f) da -= 360f; if (da < -180f) da += 360f
+            // Turn around the fingers' center, not the ruler's.
+            val a = Math.toRadians(da.toDouble())
+            val dx = rulerX - cx; val dy = rulerY - cy
+            rulerX = cx + (dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)).toFloat()
+            rulerY = cy + (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat()
+            rulerRaw += da
+            val near = Math.round(rulerRaw / 45f) * 45f
+            rulerDeg = if (abs(rulerRaw - near) <= RULER_SNAP_DEG) near else rulerRaw
+        }
+        rulerLastX = cx; rulerLastY = cy; rulerLastAngle = ang
+        invalidate()
+    }
     private var eraserX = -1f
     private var eraserY = -1f
     private val eraserCursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -755,7 +849,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // ---- input ----
     private var stylusSeen = false
     private var mode = Mode.NONE
-    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, ITEM_TAP, ITEM_MOVE, ITEM_SCALE, ITEM_ROTATE }
+    private enum class Mode { NONE, WRITE, ERASE, PAN, PINCH, IGNORE, RULER, LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, ITEM_TAP, ITEM_MOVE, ITEM_SCALE, ITEM_ROTATE }
     private var pageIndex = -1
     private var pts = FloatArray(3 * 512)
     private var strokeTilts = FloatArray(512)
@@ -849,6 +943,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 hoverButtonDown = false
                 touchedSinceButtonDown = true
                 mode = when {
+                    !pen && onRuler(e.x, e.y) -> { rulerPointers = 0; moveRuler(e); Mode.RULER }
                     !writes -> Mode.PAN.also { velocity = VelocityTracker.obtain().apply { addMovement(e) } }
                     selectionHit(e.x, e.y) != null -> {
                         val how = selectionHit(e.x, e.y)!!
@@ -894,6 +989,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     Mode.ITEM_TAP, Mode.ITEM_MOVE, Mode.ITEM_SCALE, Mode.ITEM_ROTATE -> if (!isPen(e, 0)) { cancelAction(); startPinch(e) }
                     Mode.PAN, Mode.NONE -> startPinch(e)
                     Mode.PINCH -> startPinch(e)
+                    Mode.RULER -> moveRuler(e)
                     Mode.IGNORE -> {}
                 }
             }
@@ -921,6 +1017,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                         clampScroll(); invalidate()
                     }
                     Mode.PINCH -> if (e.pointerCount >= 2) movePinch(e)
+                    Mode.RULER -> moveRuler(e)
                     Mode.LASSO -> { for (h in 0 until e.historySize) lassoTo(e.getHistoricalX(0, h), e.getHistoricalY(0, h)); lassoTo(e.x, e.y) }
                     Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> dragTo(e.x, e.y)
                     Mode.ITEM_TAP -> if (moved && dragItem != null) { mode = Mode.ITEM_MOVE; dragItemTo(e.x, e.y) }
@@ -933,6 +1030,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     // Rest of the gesture is ignored, so lifting fingers one by one does not pan or write.
                     mode = Mode.IGNORE
                 }
+                if (mode == Mode.RULER) rulerPointers = 0 // the next move starts over with the fingers left
             }
             MotionEvent.ACTION_UP -> {
                 when (mode) {
@@ -1000,6 +1098,13 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private fun startStroke(e: MotionEvent, pen: Boolean) {
         n = 0
         shaped = false
+        rulerEdge = Float.NaN
+        if (ruler) {
+            val half = RULER_DP * resources.displayMetrics.density / 2
+            val across = rulerAcross(e.x, e.y)
+            val edge = if (across < 0) -half else half
+            if (abs(across - edge) <= RULER_SNAP_DP * resources.displayMetrics.density) rulerEdge = edge
+        }
         holdX = e.x; holdY = e.y
         postDelayed(holdToShape, SHAPE_HOLD_MS)
         lastP = if (pen) e.pressure else FINGER_PRESSURE
@@ -1015,7 +1120,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     private var holdX = 0f
     private var holdY = 0f
     private val holdToShape = Runnable {
-        if (mode != Mode.WRITE || shaped) return@Runnable
+        if (mode != Mode.WRITE || shaped || !rulerEdge.isNaN()) return@Runnable
         val shape = Shapes.recognize(pts, n) ?: return@Runnable
         shaped = true
         n = shape.size / 3
@@ -1048,7 +1153,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun addPoint(x: Float, y: Float, pressure: Float, tilt: Float = 0f) {
-        tmp[0] = x; tmp[1] = y
+        if (rulerEdge.isNaN()) { tmp[0] = x; tmp[1] = y } else snapToRuler(x, y)
         toPage.mapPoints(tmp)
         // Skip points closer than ~a quarter screen pixel: they add nothing but file size.
         if (n > 0 && hypot(tmp[0] - pts[3 * n - 3], tmp[1] - pts[3 * n - 2]) < 0.25f / scale) return
