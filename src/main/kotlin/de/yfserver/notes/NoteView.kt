@@ -111,6 +111,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         eraserRadiusDp = s.eraserRadiusDp
         showEraserCursor = s.showEraserCursor
         rulerSnap = s.rulerSnap
+        val renderChanged = ink.antiAliasing != s.antiAliasing || ink.strokeSmoothing != s.strokeSmoothing
+        ink.antiAliasing = s.antiAliasing
+        ink.strokeSmoothing = s.strokeSmoothing
+        wet.setRendering(s.antiAliasing, s.strokeSmoothing)
+        if (renderChanged) { nodes.clear(); tiles.clear() }
         invalidate()
     }
     var ruler = false

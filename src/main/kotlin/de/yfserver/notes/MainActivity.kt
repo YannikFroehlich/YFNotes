@@ -1278,6 +1278,18 @@ class MainActivity : Activity() {
 
         section("Zeichnen & Werkzeuge")
         toggle(
+            "Anti-Aliasing (Kantenglättung)",
+            "Glättet pixelige Kanten an Strichen für sauberere Schrift.",
+            { settings.antiAliasing },
+            { settings.antiAliasing = it },
+        )
+        toggle(
+            "Strichglättung (Kurven)",
+            "Verbindet Stiftpunkte als weiche Kurven statt gerader Teilstücke.",
+            { settings.strokeSmoothing },
+            { settings.strokeSmoothing = it },
+        )
+        toggle(
             "Automatische Formerkennung",
             "Stift am Strichende kurz halten für gerade Linien, Pfeile, Kreise, Rechtecke und Dreiecke.",
             { settings.shapeRecognition },

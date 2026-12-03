@@ -151,6 +151,14 @@ class WetInk(context: Context) {
         drawn = n
     }
 
+    /** UI thread: updates edge anti-aliasing and curve smoothing on the render thread's Ink instance. */
+    fun setRendering(antiAliasing: Boolean, strokeSmoothing: Boolean) {
+        view.execute {
+            ink.antiAliasing = antiAliasing
+            ink.strokeSmoothing = strokeSmoothing
+        }
+    }
+
     /** UI thread. [pageToScreen] maps the stroke's page to the view; [bounded]: clip to the A4 page (not on a canvas). */
     fun begin(tool: Tool, color: Int, width: Float, pageToScreen: Matrix, bounded: Boolean = true) {
         val m = Matrix(pageToScreen)

@@ -26,6 +26,16 @@ class Settings(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean("motion_prediction", true)
         set(v) { prefs.edit().putBoolean("motion_prediction", v).apply() }
 
+    /** Edge smoothing (anti-aliasing) on strokes and live ink. */
+    var antiAliasing: Boolean
+        get() = prefs.getBoolean("anti_aliasing", true)
+        set(v) { prefs.edit().putBoolean("anti_aliasing", v).apply() }
+
+    /** Quadratic curve smoothing on strokes instead of straight polygonal segments. */
+    var strokeSmoothing: Boolean
+        get() = prefs.getBoolean("stroke_smoothing", true)
+        set(v) { prefs.edit().putBoolean("stroke_smoothing", v).apply() }
+
     /** Action for a short hover click on the S Pen side button. */
     var penButtonAction: PenButtonAction
         get() = runCatching { PenButtonAction.valueOf(prefs.getString("pen_button_action", null) ?: "") }
@@ -93,6 +103,8 @@ class Settings(private val prefs: SharedPreferences) {
         prefs.edit()
             .remove("finger_scrolls")
             .remove("motion_prediction")
+            .remove("anti_aliasing")
+            .remove("stroke_smoothing")
             .remove("pen_button_action")
             .remove("pressure_smoothing")
             .remove("finger_tap_undo")

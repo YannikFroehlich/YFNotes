@@ -37,6 +37,20 @@ class Ink {
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FRAME; strokeWidth = 2f; style = Paint.Style.STROKE }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FRAME; textSize = 20f; isFakeBoldText = true }
     private val path = Path()
+    private val segPath = Path()
+
+    var antiAliasing = true
+        set(v) {
+            if (field == v) return
+            field = v
+            seg.isAntiAlias = v
+            pencilSeg.isAntiAlias = v
+            pencilDot.isAntiAlias = v
+            hl.isAntiAlias = v
+            dot.isAntiAlias = v
+        }
+
+    var strokeSmoothing = true
 
     fun drawPaper(c: Canvas, paper: Paper) {
         c.drawRect(0f, 0f, PAGE_W, PAGE_H, paperPaint)
@@ -183,8 +197,18 @@ class Ink {
             hl.strokeWidth = width
             path.rewind()
             path.moveTo(pts[3 * from], pts[3 * from + 1])
-            if (to - from == 1) path.lineTo(pts[3 * from] + 0.1f, pts[3 * from + 1])
-            for (i in from + 1 until to) path.lineTo(pts[3 * i], pts[3 * i + 1])
+            if (to - from == 1) {
+                path.lineTo(pts[3 * from] + 0.1f, pts[3 * from + 1])
+            } else if (strokeSmoothing && to - from >= 3) {
+                for (i in from + 1 until to - 1) {
+                    val xi = pts[3 * i]; val yi = pts[3 * i + 1]
+                    val xn = pts[3 * i + 3]; val yn = pts[3 * i + 4]
+                    path.quadTo(xi, yi, (xi + xn) * 0.5f, (yi + yn) * 0.5f)
+                }
+                path.lineTo(pts[3 * (to - 1)], pts[3 * (to - 1) + 1])
+            } else {
+                for (i in from + 1 until to) path.lineTo(pts[3 * i], pts[3 * i + 1])
+            }
             c.drawPath(path, hl)
             return
         }
@@ -206,7 +230,24 @@ class Ink {
                 continue
             }
             paint.strokeWidth = w
-            c.drawLine(pts[3 * i - 3], pts[3 * i - 2], pts[3 * i], pts[3 * i + 1], paint)
+            if (!strokeSmoothing) {
+                c.drawLine(pts[3 * i - 3], pts[3 * i - 2], pts[3 * i], pts[3 * i + 1], paint)
+            } else if (i == 1) {
+                val x0 = pts[0]; val y0 = pts[1]; val x1 = pts[3]; val y1 = pts[4]
+                if (to == 2) c.drawLine(x0, y0, x1, y1, paint)
+                else c.drawLine(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, paint)
+            } else {
+                val x0 = pts[3 * i - 6]; val y0 = pts[3 * i - 5]
+                val x1 = pts[3 * i - 3]; val y1 = pts[3 * i - 2]
+                val x2 = pts[3 * i]; val y2 = pts[3 * i + 1]
+                val m0x = (x0 + x1) * 0.5f; val m0y = (y0 + y1) * 0.5f
+                val m1x = (x1 + x2) * 0.5f; val m1y = (y1 + y2) * 0.5f
+                segPath.rewind()
+                segPath.moveTo(m0x, m0y)
+                segPath.quadTo(x1, y1, m1x, m1y)
+                c.drawPath(segPath, paint)
+                if (i == to - 1) c.drawLine(m1x, m1y, x2, y2, paint)
+            }
         }
     }
 
