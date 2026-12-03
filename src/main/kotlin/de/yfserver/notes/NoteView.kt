@@ -91,6 +91,28 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     /** Ruler on the screen (not the page): fingers on it move and turn it, the pen draws straight along its edges. */
     /** Fingers only scroll and zoom, even before a pen was seen (phones without a stylus: switch to write). */
     var fingerScrolls = false
+    var motionPrediction = true
+    var pressureSmoothing = PRESSURE_SMOOTHING
+    var fingerTapUndo = true
+    var shapeRecognition = true
+    var shapeHoldMs = SHAPE_HOLD_MS
+    var eraserRadiusDp = ERASER_RADIUS_DP
+    var showEraserCursor = true
+    var rulerSnap = true
+
+    fun applySettings(s: Settings, resetEraserMode: Boolean = false) {
+        fingerScrolls = s.fingerScrolls
+        motionPrediction = s.motionPrediction
+        pressureSmoothing = s.pressureSmoothing
+        fingerTapUndo = s.fingerTapUndo
+        shapeRecognition = s.shapeRecognition
+        shapeHoldMs = s.shapeHoldMs
+        if (resetEraserMode) partialErase = s.defaultPartialErase
+        eraserRadiusDp = s.eraserRadiusDp
+        showEraserCursor = s.showEraserCursor
+        rulerSnap = s.rulerSnap
+        invalidate()
+    }
     var ruler = false
         set(v) {
             if (v && !field) { rulerX = width / 2f; rulerY = height / 2f; rulerRaw = 0f; rulerDeg = 0f }
@@ -464,7 +486,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             rulerY = cy + (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat()
             rulerRaw += da
             val near = Math.round(rulerRaw / 45f) * 45f
-            rulerDeg = if (abs(rulerRaw - near) <= RULER_SNAP_DEG) near else rulerRaw
+            rulerDeg = if (rulerSnap && abs(rulerRaw - near) <= RULER_SNAP_DEG) near else rulerRaw
         }
         rulerLastX = cx; rulerLastY = cy; rulerLastAngle = ang
         invalidate()
@@ -477,8 +499,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
 
     private fun drawEraserCursor(c: Canvas) {
-        if (mode != Mode.ERASE || eraserX < 0f) return
-        val r = ERASER_RADIUS_DP * resources.displayMetrics.density
+        if (!showEraserCursor || mode != Mode.ERASE || eraserX < 0f) return
+        val r = eraserRadiusDp * resources.displayMetrics.density
         eraserCursorPaint.strokeWidth = 2f * resources.displayMetrics.density
         c.drawCircle(eraserX, eraserY, r, eraserCursorPaint)
     }
@@ -1064,7 +1086,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             else -> rawAction
         }
         // record() throws on an event stream it considers inconsistent; a missed prediction is harmless.
-        if (!samsungPenBtn) runCatching { predictor.record(e) }
+        if (motionPrediction && !samsungPenBtn) runCatching { predictor.record(e) }
         val type = e.getToolType(e.actionIndex)
         val pen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn
         if (pen) stylusSeen = true
@@ -1197,7 +1219,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                     else -> {}
                 }
                 // Quick tap with two or three fingers: undo / redo
-                if (pinched && !moved && maxPointers in 2..3 && e.eventTime - downTime < TAP_MS) {
+                if (fingerTapUndo && pinched && !moved && maxPointers in 2..3 && e.eventTime - downTime < TAP_MS) {
                     if (maxPointers == 2) undo() else redo()
                     onNote(if (maxPointers == 2) "Rückgängig" else "Wiederholt")
                 }
@@ -1255,7 +1277,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             if (abs(across - edge) <= RULER_SNAP_DP * resources.displayMetrics.density) rulerEdge = edge
         }
         holdX = e.x; holdY = e.y
-        postDelayed(holdToShape, SHAPE_HOLD_MS)
+        if (shapeRecognition) postDelayed(holdToShape, shapeHoldMs)
         lastP = if (pen) e.pressure else FINGER_PRESSURE
         lastTilt = if (pen && tool == Tool.PENCIL) normTilt(e.getAxisValue(MotionEvent.AXIS_TILT)) else 0f
         hasTilt = lastTilt > 0.01f
@@ -1307,10 +1329,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun moveStroke(e: MotionEvent, predict: Boolean = true) {
         if (shaped) return // the shape stays as recognized until the pen lifts
-        if (hypot(e.x - holdX, e.y - holdY) > HOLD_SLOP_PX) {
+        if (shapeRecognition && hypot(e.x - holdX, e.y - holdY) > HOLD_SLOP_PX) {
             holdX = e.x; holdY = e.y
             removeCallbacks(holdToShape)
-            postDelayed(holdToShape, SHAPE_HOLD_MS)
+            postDelayed(holdToShape, shapeHoldMs)
         }
         val pen = isPen(e, 0)
         val pencil = pen && tool == Tool.PENCIL
@@ -1321,7 +1343,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         }
         val t = if (pencil) normTilt(e.getAxisValue(MotionEvent.AXIS_TILT)) else 0f
         addPoint(e.x, e.y, if (pen) e.pressure else FINGER_PRESSURE, t)
-        val (predPts, predCount, predTilts) = if (predict) predictedPoints(pencil) else Triple(null, 0, null)
+        val (predPts, predCount, predTilts) = if (predict && motionPrediction) predictedPoints(pencil) else Triple(null, 0, null)
         if (n > start || predCount > 0) wet.add(
             if (n > start) pts.copyOfRange(start * 3, n * 3) else FloatArray(0),
             n - start,
@@ -1337,9 +1359,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         toPage.mapPoints(tmp)
         // Skip points closer than ~a quarter screen pixel: they add nothing but file size.
         if (n > 0 && hypot(tmp[0] - pts[3 * n - 3], tmp[1] - pts[3 * n - 2]) < 0.25f / scale) return
-        val p = PRESSURE_SMOOTHING * lastP + (1 - PRESSURE_SMOOTHING) * pressure
+        val p = pressureSmoothing * lastP + (1 - pressureSmoothing) * pressure
         lastP = p
-        val t = PRESSURE_SMOOTHING * lastTilt + (1 - PRESSURE_SMOOTHING) * tilt
+        val t = pressureSmoothing * lastTilt + (1 - pressureSmoothing) * tilt
         lastTilt = t
         if (t > 0.01f) hasTilt = true
         if (pts.size < (n + 1) * 3) pts = pts.copyOf(pts.size * 2)
@@ -1366,7 +1388,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         tmp[0] = x; tmp[1] = y
         toPage.mapPoints(tmp)
         val page = nb.pages[pageIndex]
-        val r = ERASER_RADIUS_DP * resources.displayMetrics.density / scale
+        val r = eraserRadiusDp * resources.displayMetrics.density / scale
         var hit = false
         var i = page.strokes.size - 1
         while (i >= 0) {

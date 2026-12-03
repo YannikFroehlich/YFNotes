@@ -59,6 +59,7 @@ private val PAPER_NAMES = mapOf(Paper.BLANK to "Leer", Paper.LINED to "Liniert",
  */
 class MainActivity : Activity() {
     private lateinit var store: Store
+    private lateinit var settings: Settings
     private val ui = Handler(Looper.getMainLooper())
     private var open: Notebook? = null
     private var noteView: NoteView? = null
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        settings = Settings(prefs)
         // Debug builds check the shape recognizer once (Shapes.selfTest throws if a threshold change broke it).
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) Shapes.selfTest()
         showLibrary()
@@ -215,6 +217,7 @@ class MainActivity : Activity() {
             addView(iconButton(R.drawable.ic_more, "Mehr") {}.apply {
                 setOnClickListener { v ->
                     PopupMenu(context, v).apply {
+                        menu.add("Einstellungen").setOnMenuItemClickListener { settingsDialog(); true }
                         menu.add("PDF importieren").setOnMenuItemClickListener { pick(PICK_PDF, "application/pdf"); true }
                         menu.add("Papierkorb").setOnMenuItemClickListener { trashDialog(); true }
                         menu.add("Alle sichern (ZIP)").setOnMenuItemClickListener { backupAll(); true }
@@ -359,8 +362,9 @@ class MainActivity : Activity() {
 
     private fun newNotebook() {
         val name = EditText(this).apply { setText("Notizbuch"); selectAll(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-        var paper = Paper.LINED
-        var canvas = false
+        var paper = settings.defaultPaper
+        var canvas = settings.defaultCanvas
+        if (canvas && paper.ordinal >= Paper.PATTERNS) paper = Paper.LINED
         /** One row of choice chips; [picked] tells which label is on. */
         val refreshAll = ArrayList<() -> Unit>()
         fun chips(labels: List<String>, picked: () -> Int, pick: (Int) -> Unit) = LinearLayout(this).apply {
@@ -385,13 +389,14 @@ class MainActivity : Activity() {
         val all = Paper.entries
         val papers = chips(all.take(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) }, { paper.ordinal }) { paper = all[it] }
         templates = chips(all.drop(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) }, { paper.ordinal - Paper.PATTERNS }) { paper = all[Paper.PATTERNS + it] }
+        val templatesScroll = scroll(templates!!).apply { visibility = if (canvas) View.GONE else View.VISIBLE }
         refreshAll.forEach { it() }
         val filter = libFilter
         AlertDialog.Builder(this)
             .setTitle("Neues Notizbuch")
             .setView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(px(24), px(8), px(24), 0)
-                addView(name); addView(scroll(kinds)); addView(scroll(papers)); addView(scroll(templates!!))
+                addView(name); addView(scroll(kinds)); addView(scroll(papers)); addView(templatesScroll)
             })
             .setPositiveButton("Anlegen") { _, _ ->
                 // Made inside the folder or tag the library shows, so it doesn't vanish from view.
@@ -589,6 +594,7 @@ class MainActivity : Activity() {
 
     private fun closeEditor() {
         ui.removeCallbacks(autosave)
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val closing = open
         val view = noteView
         closing?.let { store.save(it) }
@@ -655,6 +661,8 @@ class MainActivity : Activity() {
         val w = if (keepView) wet!! else WetInk(this)
         val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.imgFile = { name -> store.imgFile(nb.id, name) }; it.notebook = nb }
         wet = w; noteView = view
+        view.applySettings(settings, resetEraserMode = !keepView)
+        updateKeepScreenOn()
         for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
         view.onChange = { refreshTools() }
@@ -662,26 +670,52 @@ class MainActivity : Activity() {
         var lastPenTool = Tool.PEN
         var lastPenColor = Ink.COLORS[0]
         view.onPenButtonTap = {
-            val isHighlighter = !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == Tool.HIGHLIGHTER
-            if (isHighlighter) {
-                view.tool = lastPenTool
-                view.color = lastPenColor
-                note(TOOL_NAMES.getValue(lastPenTool))
-            } else {
-                if (!view.eraser && !view.lasso && !view.laser && !view.textTool) {
-                    lastPenTool = view.tool
-                    lastPenColor = view.color
+            when (settings.penButtonAction) {
+                PenButtonAction.NONE -> {}
+                PenButtonAction.UNDO -> {
+                    if (view.canUndo) { view.undo(); note("Rückgängig") }
                 }
-                view.eraser = false
-                view.lasso = false; view.laser = false
-                view.textTool = false
-                view.clearSelection()
-                view.tool = Tool.HIGHLIGHTER
-                if (!Ink.isLight(view.color)) view.color = Ink.COLORS[4]
-                note("Textmarker")
+                PenButtonAction.ERASER -> {
+                    if (view.eraser) {
+                        view.eraser = false
+                        view.tool = lastPenTool
+                        view.color = lastPenColor
+                        note(TOOL_NAMES.getValue(lastPenTool))
+                    } else {
+                        if (!view.lasso && !view.laser && !view.textTool) {
+                            lastPenTool = view.tool
+                            lastPenColor = view.color
+                        }
+                        view.eraser = true; view.lasso = false; view.laser = false; view.textTool = false
+                        view.clearSelection()
+                        note("Radierer")
+                    }
+                    view.invalidate()
+                    refreshTools()
+                }
+                PenButtonAction.HIGHLIGHTER -> {
+                    val isHighlighter = !view.eraser && !view.lasso && !view.laser && !view.textTool && view.tool == Tool.HIGHLIGHTER
+                    if (isHighlighter) {
+                        view.tool = lastPenTool
+                        view.color = lastPenColor
+                        note(TOOL_NAMES.getValue(lastPenTool))
+                    } else {
+                        if (!view.eraser && !view.lasso && !view.laser && !view.textTool) {
+                            lastPenTool = view.tool
+                            lastPenColor = view.color
+                        }
+                        view.eraser = false
+                        view.lasso = false; view.laser = false
+                        view.textTool = false
+                        view.clearSelection()
+                        view.tool = Tool.HIGHLIGHTER
+                        if (!Ink.isLight(view.color)) view.color = Ink.COLORS[4]
+                        note("Textmarker")
+                    }
+                    view.invalidate()
+                    refreshTools()
+                }
             }
-            view.invalidate()
-            refreshTools()
         }
         // Lasso actions: a small card at the bottom while something is selected
         val moveBtn = if (!nb.canvas) iconButton(R.drawable.ic_pages, "Auf andere Seite verschieben") { moveSelectionDialog(nb) } else null
@@ -727,6 +761,7 @@ class MainActivity : Activity() {
             Action(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") },
             if (!nb.canvas) Action(R.drawable.ic_file_plus, "PDF anhängen") { pick(PICK_PDF_ADD, "application/pdf") } else null,
             Action(R.drawable.ic_file, if (nb.canvas) "Papier" else "Papier und Vorlagen") { choosePaper(nb) },
+            Action(R.drawable.ic_settings, "Einstellungen") { settingsDialog() },
         )
         val actionButtons = actions.map { a -> iconButton(a.icon, a.label) {}.apply { setOnClickListener { a.run(it) } } }
         val more = iconButton(R.drawable.ic_more, "Mehr") {}.apply {
@@ -1108,6 +1143,224 @@ class MainActivity : Activity() {
                 store.save(nb)
             }
             .setNegativeButton("Abbrechen", null).show()
+    }
+
+    // ---------------- settings ----------------
+
+    private fun updateKeepScreenOn() {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (open != null && settings.keepScreenOn) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    private fun applyLiveSettings(resetEraserMode: Boolean = false) {
+        noteView?.applySettings(settings, resetEraserMode = resetEraserMode)
+        updateKeepScreenOn()
+        if (open != null) refreshTools()
+    }
+
+    private fun settingsDialog() {
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(22), px(8), px(22), px(12))
+        }
+        val refreshAll = ArrayList<() -> Unit>()
+
+        fun section(title: String, first: Boolean = false) {
+            list.addView(TextView(this).apply {
+                text = title
+                setTextColor(ACCENT)
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, if (first) px(4) else px(18), 0, px(6))
+            })
+        }
+
+        fun toggle(title: String, desc: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+            val sw = android.widget.Switch(this).apply {
+                isChecked = get()
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(ACCENT, MUTED),
+                )
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf((ACCENT and 0x00FFFFFF) or 0x66000000, BORDER),
+                )
+                setOnCheckedChangeListener { _, checked ->
+                    set(checked)
+                    applyLiveSettings()
+                    refreshAll.forEach { it() }
+                }
+            }
+            refreshAll += { if (sw.isChecked != get()) sw.isChecked = get() }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, px(8), 0, px(8))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(context).apply { text = title; setTextColor(TEXT); textSize = 15f })
+                    addView(TextView(context).apply { text = desc; setTextColor(MUTED); textSize = 12.5f })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(12) })
+                addView(sw)
+                setOnClickListener { sw.toggle() }
+            }
+            list.addView(row)
+        }
+
+        fun <T> choice(title: String, desc: String, items: List<Pair<String, T>>, get: () -> T, set: (T) -> Unit, onPick: () -> Unit = {}) {
+            list.addView(TextView(this).apply { text = title; setTextColor(TEXT); textSize = 15f; setPadding(0, px(10), 0, 0) })
+            list.addView(TextView(this).apply { text = desc; setTextColor(MUTED); textSize = 12.5f; setPadding(0, 0, 0, px(6)) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val buttons = ArrayList<TextView>()
+            fun paint() {
+                val cur = get()
+                for ((i, btn) in buttons.withIndex()) {
+                    val on = items[i].second == cur
+                    btn.background = rounded(if (on) ACCENT else RAISED, px(14))
+                    btn.setTextColor(if (on) getColor(R.color.on_accent) else TEXT)
+                }
+            }
+            for ((label, value) in items) {
+                val chip = TextView(this).apply {
+                    text = label; textSize = 13.5f
+                    setPadding(px(12), px(7), px(12), px(7))
+                    setOnClickListener {
+                        set(value)
+                        onPick()
+                        applyLiveSettings()
+                        refreshAll.forEach { it() }
+                    }
+                }
+                buttons += chip
+                row.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = px(8) })
+            }
+            refreshAll += { paint() }
+            list.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(4) })
+        }
+
+        section("Stift & Eingabe", first = true)
+        toggle(
+            "Nur mit Stift (S Pen) schreiben",
+            "Finger scrollen und zoomen immer – kein versehentliches Zeichnen mit dem Finger.",
+            { settings.fingerScrolls },
+            { settings.fingerScrolls = it },
+        )
+        toggle(
+            "Bewegungsvorhersage",
+            "Berechnet die nächste Stiftposition voraus, um Latenz beim Schreiben zu verringern.",
+            { settings.motionPrediction },
+            { settings.motionPrediction = it },
+        )
+        choice(
+            "S-Pen-Seitentaste (kurzer Klick beim Schweben)",
+            "Gedrückt halten beim Schreiben radiert immer.",
+            PenButtonAction.entries.map { it.label to it },
+            { settings.penButtonAction },
+            { settings.penButtonAction = it },
+        )
+        choice(
+            "Druck-Glättung",
+            "Wie stark die Strichstärke auf Druckänderungen reagiert.",
+            listOf("Direkt" to 0.1f, "Standard" to 0.4f, "Weich" to 0.7f),
+            { settings.pressureSmoothing },
+            { settings.pressureSmoothing = it },
+        )
+        toggle(
+            "2-/3-Finger-Tippen (Rückgängig / Wiederholen)",
+            "Kurzes Tippen mit zwei Fingern macht rückgängig, mit drei Fingern wiederholt.",
+            { settings.fingerTapUndo },
+            { settings.fingerTapUndo = it },
+        )
+
+        section("Zeichnen & Werkzeuge")
+        toggle(
+            "Automatische Formerkennung",
+            "Stift am Strichende kurz halten für gerade Linien, Pfeile, Kreise, Rechtecke und Dreiecke.",
+            { settings.shapeRecognition },
+            { settings.shapeRecognition = it },
+        )
+        choice(
+            "Haltezeit für Formen",
+            "Wie lange der Stift am Strichende ruhen muss.",
+            listOf("Kurz (400 ms)" to 400L, "Standard (600 ms)" to 600L, "Lang (900 ms)" to 900L),
+            { settings.shapeHoldMs },
+            { settings.shapeHoldMs = it },
+        )
+        choice(
+            "Radierer-Modus (Standard)",
+            "Ganze Striche entfernen oder nur den Bereich unter dem Stift.",
+            listOf("Ganze Striche" to false, "Bereich" to true),
+            { settings.defaultPartialErase },
+            { settings.defaultPartialErase = it },
+            onPick = { noteView?.partialErase = settings.defaultPartialErase },
+        )
+        choice(
+            "Radierer-Größe",
+            "Durchmesser des Radierers auf dem Bildschirm.",
+            listOf("Klein" to 10f, "Mittel" to 14f, "Groß" to 22f),
+            { settings.eraserRadiusDp },
+            { settings.eraserRadiusDp = it },
+        )
+        toggle(
+            "Radierer-Kreis anzeigen",
+            "Zeigt beim Radieren den blauen Umriss des Radierers.",
+            { settings.showEraserCursor },
+            { settings.showEraserCursor = it },
+        )
+        toggle(
+            "Lineal-Winkel einrasten",
+            "Rastet beim Drehen magnetisch bei 0°, 45° und 90° ein.",
+            { settings.rulerSnap },
+            { settings.rulerSnap = it },
+        )
+
+        section("Neue Notizbücher & Anzeige")
+        choice(
+            "Standard-Art",
+            "Vorauswahl beim Anlegen neuer Notizbücher.",
+            listOf("Seiten (A4)" to false, "Endlose Leinwand" to true),
+            { settings.defaultCanvas },
+            { settings.defaultCanvas = it },
+        )
+        choice(
+            "Standard-Papier",
+            "Vorauswahl für das Papier neuer Notizbücher.",
+            Paper.entries.take(Paper.PATTERNS).map { PAPER_NAMES.getValue(it) to it },
+            { settings.defaultPaper },
+            { settings.defaultPaper = it },
+        )
+        toggle(
+            "Bildschirm im Editor wach halten",
+            "Verhindert automatisches Abdunkeln beim Lesen oder Mitschreiben.",
+            { settings.keepScreenOn },
+            { settings.keepScreenOn = it },
+        )
+
+        section("Sync")
+        val syncRow = TextView(this).apply {
+            text = if (syncUrl.isEmpty()) "Sync mit yfsrv1 einrichten …" else "Sync: $syncUrl"
+            setTextColor(ACCENT); textSize = 14.5f
+            background = rounded(RAISED, px(12))
+            setPadding(px(14), px(10), px(14), px(10))
+            setOnClickListener { syncSettings() }
+        }
+        list.addView(syncRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(4) })
+
+        refreshAll.forEach { it() }
+        AlertDialog.Builder(this)
+            .setTitle("Einstellungen")
+            .setView(ScrollView(this).apply { addView(list) })
+            .setPositiveButton("Fertig", null)
+            .setNeutralButton("Standard") { _, _ ->
+                settings.reset()
+                applyLiveSettings(resetEraserMode = true)
+                note("Einstellungen zurückgesetzt")
+            }
+            .show()
     }
 
     // ---------------- sync with yfsrv1 ----------------
