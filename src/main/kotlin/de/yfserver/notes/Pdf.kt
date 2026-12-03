@@ -46,6 +46,27 @@ object Pdf {
         }
     }
 
+    /**
+     * The part [area] (page units) of page [index], [f] px per page unit: the sharp detail when zoomed in past what
+     * [RENDER_W] covers. Same placement as [render] (PDF page fitted and centered in the A4 area).
+     */
+    fun renderArea(file: File, index: Int, area: RectF, f: Float): Bitmap = open(file) { r ->
+        if (index !in 0 until r.pageCount) throw IOException("PDF-Seite $index fehlt")
+        r.openPage(index).use { page ->
+            if (page.width <= 0 || page.height <= 0) throw IOException("PDF-Seite ohne Größe")
+            val bmp = Bitmap.createBitmap(maxOf(1, (area.width() * f).toInt()), maxOf(1, (area.height() * f).toInt()), Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.WHITE)
+            val s = minOf(PAGE_W / page.width, PAGE_H / page.height) // PDF points to page units
+            val m = Matrix().apply {
+                setScale(s, s)
+                postTranslate((PAGE_W - page.width * s) / 2 - area.left, (PAGE_H - page.height * s) / 2 - area.top)
+                postScale(f, f)
+            }
+            page.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            bmp
+        }
+    }
+
     /** Draws a rendered background over the whole page (page coordinates). */
     fun draw(c: Canvas, bmp: Bitmap) = c.drawBitmap(bmp, null, RectF(0f, 0f, PAGE_W, PAGE_H), paint)
 
