@@ -14,7 +14,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - **Lasso:** Geschriebenes umkreisen. Dann in der Auswahl ziehen = verschieben, am blauen Punkt unten rechts ziehen = größer/kleiner, am Punkt über der Auswahl ziehen = drehen, eine Farbe oben antippen = umfärben; unten Duplizieren und Löschen.
 - **Text und Bilder:** Werkzeug „T“ wählen und auf die Seite tippen: getippter Text in der Stiftfarbe, Größe nach der gewählten Stärke. Mit „T“ aktiv lassen sich Texte und Bilder verschieben (ziehen) und am blauen Punkt vergrößern; Antippen bearbeitet einen Text oder entfernt ein Bild. Das Bild-Symbol fügt ein Bild aus der Galerie oder den Dateien ein (verkleinert auf höchstens 2048 Pixel). Handschrift liegt immer über Text und Bildern.
 - **Radierer:** löscht ganze Striche. Den aktiven Radierer nochmal antippen: radiert nur den Bereich unter dem Stift (kleiner Punkt am Symbol); nochmal antippen: wieder ganze Striche. Mit dem S Pen geht das auch über die Seitentaste, ohne Werkzeugwechsel.
-- **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen.
+- **Finger:** Sobald der Stift einmal benutzt wurde, schreiben Finger nicht mehr. Ein Finger scrollt, zwei Finger zoomen. Kurz mit zwei Fingern tippen = rückgängig, mit drei = wiederholen. Ohne Stift (Handy) schreibt der Finger; das Hand-Symbol schaltet um auf „Finger scrollt nur“ (bleibt gespeichert).
 - **Seiten:** A4 untereinander, „+“ hängt eine Seite an. Papier wechseln über das Blatt-Symbol (gilt fürs ganze Notizbuch). Das Raster-Symbol zeigt alle Seiten: tippen springt hin, lange drücken fügt davor/danach ein, verschiebt oder löscht.
 - **Endlose Leinwand:** eine Fläche ohne Rand, in alle Richtungen scrollen, weiter herauszoomen als bei Seiten. Als PDF geteilt wird eine Seite, so groß wie das Geschriebene.
 - **PDF:** In der Bibliothek über „…“ → „PDF importieren“: jede PDF-Seite wird eine Seite zum Beschreiben. Im Notizbuch teilt der Pfeil nach oben das ganze Notizbuch als PDF (Schrift als Linien, PDF-Seiten als Bild).
@@ -34,7 +34,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 - Sync gleicht ganze Notizbücher ab, nicht einzelne Striche: Wird dasselbe Notizbuch auf zwei Geräten geändert, entsteht eine Konflikt-Kopie statt einer Zusammenführung. Das gerade offene Notizbuch wird erst beim nächsten Sync abgeglichen.
 - Text und Bilder lassen sich nicht mit dem Lasso auswählen und nicht drehen; der Radierer löscht sie nicht (dafür antippen).
 - Der Sync-Dienst hat keinen Login: Jedes Gerät im Heimnetz kann die Notizen lesen und schreiben.
-- PDF-Hintergründe werden in einer festen Auflösung gezeichnet und sind ab etwa doppeltem Zoom leicht unscharf. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
+- PDF-Hintergründe: beim Hineinzoomen ist der sichtbare Teil kurz weich, bis er nach einer kurzen Pause scharf nachgerendert ist. PDFs mit anderem Seitenformat als A4 werden mittig eingepasst.
 - Große PDFs (getestet mit 300 Seiten im Emulator): Beim schnellen Scrollen erscheinen die PDF-Seiten mit kurzer Verzögerung. Auf dem Tablet noch nicht gemessen.
 
 ## Installieren

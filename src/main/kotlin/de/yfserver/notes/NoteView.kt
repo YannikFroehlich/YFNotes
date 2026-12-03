@@ -44,6 +44,7 @@ private const val CANVAS_LIMIT = 200_000f    // canvas extent in each direction 
 private const val RULER_DP = 72f             // ruler thickness on screen
 private const val RULER_SNAP_DP = 28f        // pen down this close to a ruler edge draws along it
 private const val RULER_SNAP_DEG = 2f        // ruler angle snaps to multiples of 45 degrees within this
+private const val DETAIL_DELAY_MS = 150L      // zoom/scroll rest before a PDF page is rendered sharp for the screen
 private const val SAMSUNG_PEN_DOWN = 211
 private const val SAMSUNG_PEN_UP = 212
 private const val SAMSUNG_PEN_MOVE = 213
@@ -83,6 +84,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onNote: (String) -> Unit = {}
     var onPenButtonTap: () -> Unit = {} // short click on S Pen side button while hovering (without erasing)
     /** Ruler on the screen (not the page): fingers on it move and turn it, the pen draws straight along its edges. */
+    /** Fingers only scroll and zoom, even before a pen was seen (phones without a stylus: switch to write). */
+    var fingerScrolls = false
     var ruler = false
         set(v) {
             if (v && !field) { rulerX = width / 2f; rulerY = height / 2f; rulerRaw = 0f; rulerDeg = 0f }
@@ -325,7 +328,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             canvas.translate(scrollX0, top)
             canvas.scale(scale, scale)
             canvas.drawRect(-1f / scale, 2f / scale, PAGE_W + 1f / scale, PAGE_H + 3f / scale, shadow)
-            if (canvas.isHardwareAccelerated) canvas.drawRenderNode(node(page, nb.paper))
+            if (canvas.isHardwareAccelerated) { if (page.pdf != null) drawPdf(canvas, page); canvas.drawRenderNode(node(page, nb.paper)) }
             else drawPage(canvas, page, nb.paper)
             if (i == selPage) drawSelection(canvas)
             drawItemFrames(canvas, page)
@@ -441,17 +444,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (cached != null && cached.second == page.version) return cached.first
         val node = cached?.first ?: RenderNode("page").apply { setPosition(0, 0, PAGE_W.toInt(), PAGE_H.toInt()); clipToBounds = true }
         val c = node.beginRecording()
-        drawPage(c, page, paper)
+        drawPage(c, page, paper, pdf = false) // the PDF is drawn under the node per frame (sharp detail when zoomed)
         node.endRecording()
         nodes[page.id] = node to page.version
         return node
     }
 
-    private fun drawPage(c: Canvas, page: Page, paper: Paper) {
-        if (page.pdf != null) {
-            ink.drawPaper(c, Paper.BLANK)
-            background(page)?.let { Pdf.draw(c, it) }
-        } else ink.drawPaper(c, paper)
+    private fun drawPage(c: Canvas, page: Page, paper: Paper, pdf: Boolean = true) {
+        if (page.pdf != null) { if (pdf) drawPdf(c, page) } else ink.drawPaper(c, paper)
         ink.drawContent(c, page.strokes, page.items)
     }
 
@@ -565,7 +565,53 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
     private val thumbPool = Executors.newSingleThreadExecutor() // own queue: thumbnails never hold up the page
 
-    private fun background(page: Page) = pdfBitmap(page, Pdf.RENDER_W, pdfCache, pdfPool) { nodes.remove(page.id); invalidate() }
+    private fun background(page: Page) = pdfBitmap(page, Pdf.RENDER_W, pdfCache, pdfPool) { invalidate() }
+
+    /** PDF page background (page coordinates): the whole-page render, plus a screen-sharp detail when zoomed in further. */
+    private fun drawPdf(c: Canvas, page: Page) {
+        ink.drawPaper(c, Paper.BLANK)
+        background(page)?.let { Pdf.draw(c, it) }
+        val d = detail
+        if (d != null && d.page === page && d.pdfPage == page.pdfPage) c.drawBitmap(d.bmp, null, d.area, detailPaint)
+        if (PAGE_W * scale > Pdf.RENDER_W * 1.1f) wantDetail(page)
+    }
+
+    // ponytail: one detail bitmap (the page last drawn that needs one); at high zoom one page fills the screen anyway.
+    private class Detail(val page: Page, val pdfPage: Int, val area: RectF, val f: Float, val bmp: Bitmap)
+    private var detail: Detail? = null
+    private var detailFor: Page? = null
+    private val detailPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val renderDetail = Runnable { detailFor?.let { startDetail(it) } }
+
+    /** The visible part of [page] in page units, or null if none. */
+    private fun visibleArea(page: Page): RectF? {
+        val i = notebook?.pages?.indexOf(page)?.takeIf { it >= 0 } ?: return null
+        val inv = Matrix().also { pageMatrix(i).invert(it) }
+        val r = RectF(0f, 0f, width.toFloat(), height.toFloat()).also { inv.mapRect(it) }
+        return if (r.intersect(0f, 0f, PAGE_W, PAGE_H)) r else null
+    }
+
+    /** Asks for a sharp detail of what is visible, once zooming and scrolling rest for a moment. */
+    private fun wantDetail(page: Page) {
+        val d = detail
+        val vis = visibleArea(page) ?: return
+        if (d != null && d.page === page && d.pdfPage == page.pdfPage && d.f >= scale * 0.95f && d.area.contains(vis)) return
+        detailFor = page
+        removeCallbacks(renderDetail)
+        postDelayed(renderDetail, DETAIL_DELAY_MS)
+    }
+
+    private fun startDetail(page: Page) {
+        val name = page.pdf ?: return
+        val area = visibleArea(page) ?: return
+        val f = scale
+        val file = pdfFile(name)
+        val index = page.pdfPage
+        pdfPool.execute {
+            val bmp = try { Pdf.renderArea(file, index, area, f) } catch (e: Throwable) { null }
+            if (bmp != null) post { detail = Detail(page, index, area, f, bmp); invalidate() }
+        }
+    }
 
     /** Page's PDF background at width w from cache, or null while it renders on pool (then ready() runs). */
     private fun pdfBitmap(page: Page, w: Int, cache: LruCache<String, Bitmap>, pool: java.util.concurrent.Executor, ready: () -> Unit): Bitmap? {
@@ -952,7 +998,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 requestUnbufferedDispatch(e)
                 maxPointers = 1; downTime = e.eventTime; downX = e.x; downY = e.y; moved = false; pinched = false
                 lastX = e.x; lastY = e.y
-                val writes = pen || !stylusSeen
+                val writes = pen || (!stylusSeen && !fingerScrolls)
                 val hoverErase = pen && hoverButtonTime > 0L && (e.eventTime - hoverButtonTime) <= 250L
                 val erase = eraser || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn || (pen && (isStylusEraseButton(e) || hoverErase))
                 hoverButtonTime = 0L

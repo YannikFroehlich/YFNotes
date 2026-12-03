@@ -729,6 +729,13 @@ class MainActivity : Activity() {
             view.ruler = !view.ruler
             refreshTools()
         }.also { b -> refreshers += { b.background = if (view.ruler) rounded(RAISED, px(12)) else null } })
+        view.fingerScrolls = prefs.getBoolean("finger_scrolls", false)
+        row.addView(iconButton(R.drawable.ic_hand, "Finger: schreiben oder nur scrollen") {
+            view.fingerScrolls = !view.fingerScrolls
+            prefs.edit().putBoolean("finger_scrolls", view.fingerScrolls).apply()
+            note(if (view.fingerScrolls) "Finger scrollt, nur der Stift schreibt" else "Finger schreibt (bis ein Stift benutzt wird)")
+            refreshTools()
+        }.also { b -> refreshers += { b.background = if (view.fingerScrolls) rounded(RAISED, px(12)) else null } })
         for (c in Ink.COLORS) colorRow.addView(View(this).apply {
             val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
             background = ring
