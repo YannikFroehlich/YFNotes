@@ -1,8 +1,11 @@
 name: Release
 
+# Pushes to main and pull requests only build. A release (and with it a Play Protect scan on every device) happens
+# only for a version tag (git tag v1.3 && git push origin v1.3) or the "Run workflow" button.
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -46,7 +49,7 @@ jobs:
       # Without the key (pull requests from forks) only the debug build is checked.
       - run: bash gradlew ${{ env.KEYSTORE_BASE64 != '' && 'assembleRelease' || 'assembleDebug' }}
       - name: Replace release "latest"
-        if: github.event_name != 'pull_request'
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -54,4 +57,4 @@ jobs:
           cp build/outputs/apk/release/*-release.apk YFNotes.apk
           gh release delete latest --cleanup-tag --yes || true
           gh release create latest YFNotes.apk --target "$GITHUB_SHA" --latest \
-            --title "Neueste Version" --notes "Wird bei jedem Push auf main neu gebaut: $GITHUB_SHA"
+            --title "Neueste Version ($GITHUB_REF_NAME)" --notes "Veröffentlicht aus $GITHUB_REF_NAME ($GITHUB_SHA)"

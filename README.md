@@ -39,7 +39,7 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 
 ## Installieren
 
-Über den YFAppstore (apps.yfserver.de) oder direkt das APK aus dem Release [`latest`](https://github.com/YannikFroehlich/YFNotes/releases/tag/latest). Jeder Push auf `main` baut es neu.
+Über den YFAppstore (apps.yfserver.de) oder direkt das APK aus dem Release [`latest`](https://github.com/YannikFroehlich/YFNotes/releases/tag/latest). Neu veröffentlicht wird nur bei einem Versions-Tag (`git tag v1.3`, `git push origin v1.3`) oder über „Run workflow“ bei der Action „Release“; Pushes auf `main` werden nur gebaut. So fragt Play Protect nur bei echten Releases nach einem Scan.
 
 ## Bauen
 

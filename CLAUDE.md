@@ -6,7 +6,7 @@ YFNotes is a handwriting notes app for Android tablets with a stylus, built for 
 
 Same as YFPaint: JDK 17+, SDK platform 36, `local.properties` (gitignored) or `ANDROID_HOME`. `.\gradlew.bat assembleDebug` / `installDebug`. Single module, the root `build.gradle.kts` is the app; sources in `src/main/kotlin/de/yfserver/notes/`. AGP 9 compiles Kotlin itself.
 
-Signing: `keystore.properties` (gitignored) points at `~/.android/yfnotes-release.jks` (alias `yfnotes`); debug and release both use it so they install over each other. CI uses the secrets `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` (`.github/workflows/release.yml`, every push to `main` replaces release `latest` with `YFNotes.apk`; versionCode = commit count). Never commit the key or the properties file.
+Signing: `keystore.properties` (gitignored) points at `~/.android/yfnotes-release.jks` (alias `yfnotes`); debug and release both use it so they install over each other. CI uses the secrets `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` (`.github/workflows/release.yml`, a `v*` tag push or a manual run replaces release `latest` with `YFNotes.apk`, pushes to `main` only build; versionCode = commit count). Never commit the key or the properties file.
 
 Testing: emulator AVD `yftab13` (Android 13 tablet with Play Store) or the real tablet over wireless ADB. adb is at `$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe`; `adb shell input stylus swipe X1 Y1 X2 Y2 MS` draws with a pen. Pen feel (latency, pressure) can only be judged on the tablet.
 
