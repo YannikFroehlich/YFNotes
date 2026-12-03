@@ -287,7 +287,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val nb = notebook ?: return
         val page = nb.pages.getOrNull(i) ?: return
         if (page.pdf == null) {
-            if (c.isHardwareAccelerated) c.drawRenderNode(node(page, nb.paperOf(page))) else drawPage(c, page, nb.paperOf(page))
+            if (c.isHardwareAccelerated) {
+                val n = node(page, nb.paperOf(page))
+                if (n.hasDisplayList()) c.drawRenderNode(n) else drawPage(c, page, nb.paperOf(page))
+            } else drawPage(c, page, nb.paperOf(page))
             return
         }
         ink.drawPaper(c, Paper.BLANK)
@@ -368,8 +371,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             canvas.translate(scrollX0, top)
             canvas.scale(scale, scale)
             canvas.drawRect(-1f / scale, 2f / scale, PAGE_W + 1f / scale, PAGE_H + 3f / scale, shadow)
-            if (canvas.isHardwareAccelerated) { if (page.pdf != null) drawPdf(canvas, page); canvas.drawRenderNode(node(page, nb.paperOf(page))) }
-            else drawPage(canvas, page, nb.paperOf(page))
+            if (canvas.isHardwareAccelerated) {
+                if (page.pdf != null) drawPdf(canvas, page)
+                val n = node(page, nb.paperOf(page))
+                if (n.hasDisplayList()) canvas.drawRenderNode(n) else drawPage(canvas, page, nb.paperOf(page), pdf = false)
+            } else drawPage(canvas, page, nb.paperOf(page))
             if (i == selPage) drawSelection(canvas)
             drawItemFrames(canvas, page)
             canvas.restore()
@@ -512,9 +518,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         c.drawCircle(eraserX, eraserY, r, eraserCursorPaint)
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) invalidate()
+    }
+
     private fun node(page: Page, paper: Paper): RenderNode {
         val cached = nodes[page.id]
-        if (cached != null && cached.second == page.version) return cached.first
+        if (cached != null && cached.second == page.version && cached.first.hasDisplayList()) return cached.first
         val node = cached?.first ?: RenderNode("page").apply { setPosition(0, 0, PAGE_W.toInt(), PAGE_H.toInt()); clipToBounds = true }
         val c = node.beginRecording()
         drawPage(c, page, paper, pdf = false) // the PDF is drawn under the node per frame (sharp detail when zoomed)
@@ -729,8 +740,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
                 seen += key
                 canvas.save()
                 canvas.translate(tx * TILE, ty * TILE)
-                if (canvas.isHardwareAccelerated) canvas.drawRenderNode(tile(key, tx, ty, page, nb.paper))
-                else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), tileItems(tx, ty, page), nb.paper) }
+                if (canvas.isHardwareAccelerated) {
+                    val tn = tile(key, tx, ty, page, nb.paper)
+                    if (tn.hasDisplayList()) canvas.drawRenderNode(tn)
+                    else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), tileItems(tx, ty, page), nb.paper) }
+                } else { canvas.clipRect(0f, 0f, TILE, TILE); recordTile(canvas, tx, ty, tileStrokes(tx, ty, page), tileItems(tx, ty, page), nb.paper) }
                 canvas.restore()
             }
         if (selPage == 0) drawSelection(canvas)
@@ -759,10 +773,10 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun tile(key: Long, tx: Int, ty: Int, page: Page, paper: Paper): RenderNode {
         val cached = tiles[key]
-        if (cached != null && cached.version == page.version) return cached.node
+        if (cached != null && cached.version == page.version && cached.node.hasDisplayList()) return cached.node
         val strokes = tileStrokes(tx, ty, page)
         val items = tileItems(tx, ty, page)
-        if (cached != null && cached.strokes == strokes && cached.items == items) { cached.version = page.version; return cached.node } // same objects
+        if (cached != null && cached.node.hasDisplayList() && cached.strokes == strokes && cached.items == items) { cached.version = page.version; return cached.node } // same objects
         val node = cached?.node ?: RenderNode("tile").apply { setPosition(0, 0, TILE.toInt(), TILE.toInt()); clipToBounds = true }
         recordTile(node.beginRecording(), tx, ty, strokes, items, paper)
         node.endRecording()
