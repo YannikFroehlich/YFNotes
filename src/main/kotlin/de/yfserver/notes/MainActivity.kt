@@ -28,7 +28,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import java.text.DateFormat
@@ -216,15 +215,14 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
             addView(iconButton(R.drawable.ic_more, "Mehr") {}.apply {
                 setOnClickListener { v ->
-                    PopupMenu(context, v).apply {
-                        menu.add("Einstellungen").setOnMenuItemClickListener { settingsDialog(); true }
-                        menu.add("PDF importieren").setOnMenuItemClickListener { pick(PICK_PDF, "application/pdf"); true }
-                        menu.add("Papierkorb").setOnMenuItemClickListener { trashDialog(); true }
-                        menu.add("Alle sichern (ZIP)").setOnMenuItemClickListener { backupAll(); true }
-                        menu.add("Wiederherstellen (ZIP)").setOnMenuItemClickListener { pick(RESTORE_FROM, "application/zip"); true }
-                        menu.add(if (syncUrl.isEmpty()) "Sync einrichten" else "Sync …").setOnMenuItemClickListener { syncSettings(); true }
-                        show()
-                    }
+                    showMenu(v, listOf(
+                        MenuItem("Einstellungen", R.drawable.ic_settings) { settingsDialog() },
+                        MenuItem("PDF importieren", R.drawable.ic_file_plus) { pick(PICK_PDF, "application/pdf") },
+                        MenuItem("Papierkorb", R.drawable.ic_trash) { trashDialog() },
+                        MenuItem("Alle sichern (ZIP)", R.drawable.ic_archive) { backupAll() },
+                        MenuItem("Wiederherstellen (ZIP)", R.drawable.ic_archive_restore) { pick(RESTORE_FROM, "application/zip") },
+                        MenuItem(if (syncUrl.isEmpty()) "Sync einrichten" else "Sync …", R.drawable.ic_upload) { syncSettings() },
+                    ))
                 }
             }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
         }
@@ -345,17 +343,16 @@ class MainActivity : Activity() {
         })
         setOnClickListener { flyOpen(info, thumb) }
         setOnLongClickListener { v ->
-            PopupMenu(context, v).apply {
-                menu.add(if (info.pinned) "Lösen" else "Anheften").setOnMenuItemClickListener {
-                    store.setPinned(info.id, !info.pinned) { ui.post { showLibrary(sync = false) } }; true
-                }
-                menu.add("Umbenennen").setOnMenuItemClickListener { rename(info); true }
-                menu.add("Duplizieren …").setOnMenuItemClickListener { duplicate(info); true }
-                menu.add("In Ordner …").setOnMenuItemClickListener { chooseFolder(info); true }
-                menu.add("Tags …").setOnMenuItemClickListener { editTags(info); true }
-                menu.add("Löschen").setOnMenuItemClickListener { confirmDelete(info); true }
-                show()
-            }
+            showMenu(v, listOf(
+                MenuItem(if (info.pinned) "Lösen" else "Anheften", R.drawable.ic_pin) {
+                    store.setPinned(info.id, !info.pinned) { ui.post { showLibrary(sync = false) } }
+                },
+                MenuItem("Umbenennen", R.drawable.ic_pen) { rename(info) },
+                MenuItem("Duplizieren …", R.drawable.ic_duplicate) { duplicate(info) },
+                MenuItem("In Ordner …", R.drawable.ic_file) { chooseFolder(info) },
+                MenuItem("Tags …", R.drawable.ic_bookmark) { editTags(info) },
+                MenuItem("Löschen", R.drawable.ic_trash, danger = true) { confirmDelete(info) },
+            ))
             true
         }
     }
@@ -750,12 +747,12 @@ class MainActivity : Activity() {
             Action(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) },
             if (!nb.canvas) Action(R.drawable.ic_bookmark, "Inhaltsverzeichnis") { tocDialog(nb) } else null,
             Action(R.drawable.ic_upload, "Teilen (PDF / PNG)") { v ->
-                PopupMenu(this, v).apply {
-                    menu.add("Als PDF teilen").setOnMenuItemClickListener { sharePdf(nb); true }
-                    menu.add(if (nb.canvas) "Leinwand als PNG teilen" else "Aktuelle Seite als PNG teilen")
-                        .setOnMenuItemClickListener { sharePng(nb, if (nb.canvas) 0 else view.currentPage() - 1); true }
-                    show()
-                }
+                showMenu(v, listOf(
+                    MenuItem("Als PDF teilen", R.drawable.ic_file) { sharePdf(nb) },
+                    MenuItem(if (nb.canvas) "Leinwand als PNG teilen" else "Aktuelle Seite als PNG teilen", R.drawable.ic_image) {
+                        sharePng(nb, if (nb.canvas) 0 else view.currentPage() - 1)
+                    },
+                ))
             },
             Action(R.drawable.ic_clipboard, "Einfügen") { paste(nb, view) },
             Action(R.drawable.ic_image, "Bild einfügen") { pick(PICK_IMAGE, "image/*") },
@@ -766,11 +763,10 @@ class MainActivity : Activity() {
         val actionButtons = actions.map { a -> iconButton(a.icon, a.label) {}.apply { setOnClickListener { a.run(it) } } }
         val more = iconButton(R.drawable.ic_more, "Mehr") {}.apply {
             setOnClickListener { v ->
-                PopupMenu(this@MainActivity, v).apply {
-                    for ((a, b) in actions.zip(actionButtons)) if (b.visibility != View.VISIBLE)
-                        menu.add(a.label).setOnMenuItemClickListener { a.run(v); true }
-                    show()
-                }
+                val hidden = actions.zip(actionButtons)
+                    .filter { (_, b) -> b.visibility != View.VISIBLE }
+                    .map { (a, _) -> MenuItem(a.label, a.icon) { a.run(v) } }
+                showMenu(v, hidden)
             }
         }
         fun card() = LinearLayout(this).apply {
@@ -1126,55 +1122,112 @@ class MainActivity : Activity() {
         redoBtn?.alpha = if (view.canRedo) 1f else 0.35f
     }
 
-    /** All pages as thumbnails: tap jumps there, long press inserts, moves or deletes. */
+    /** All pages as thumbnails: tap jumps there, long-press and drag reorders, ⋮ menu inserts/bookmarks/deletes. */
     private fun pageOverview(nb: Notebook) {
         val view = noteView ?: return
         val grid = GridLayout(this).apply { columnCount = maxOf(2, (resources.configuration.screenWidthDp - 64) / 150) }
         var dialog: AlertDialog? = null
+        val hint = TextView(this).apply {
+            text = "Zum Verschieben eine Seite gedrückt halten und auf die gewünschte Position ziehen."
+            setTextColor(MUTED); textSize = 13f
+            setPadding(px(20), px(4), px(20), px(8))
+        }
         fun fill() {
+            hint.visibility = if (nb.pages.size > 1) View.VISIBLE else View.GONE
             grid.removeAllViews()
-            for (i in nb.pages.indices) grid.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(px(6), px(6), px(6), px(6))
-                addView(object : View(context) {
+            for (i in nb.pages.indices) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(px(6), px(6), px(6), px(4))
+                }
+                val thumb = object : View(this) {
                     override fun onDraw(c: android.graphics.Canvas) {
                         c.scale(width / PAGE_W, width / PAGE_W)
                         view.drawThumb(c, i, this)
                     }
-                }.apply { background = rounded(Ink.PAPER, px(4), BORDER); clipToOutline = true },
-                    LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
-                addView(TextView(context).apply {
-                    val mark = nb.pages[i].bookmark
-                    text = if (mark == null) "${i + 1}" else "${i + 1} · $mark"
-                    setTextColor(if (mark == null) MUTED else ACCENT); textSize = 13f; gravity = Gravity.CENTER
-                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(120)
-                })
-                setOnClickListener { view.showPage(i); dialog?.dismiss() }
-                setOnLongClickListener { v ->
-                    PopupMenu(context, v).apply {
-                        menu.add("Neue Seite davor").setOnMenuItemClickListener { view.insertPage(i); fill(); true }
-                        menu.add("Neue Seite danach").setOnMenuItemClickListener { view.insertPage(i + 1); fill(); true }
-                        if (i > 0) menu.add("Nach vorne").setOnMenuItemClickListener { view.movePage(i, i - 1); fill(); true }
-                        if (i < nb.pages.size - 1) menu.add("Nach hinten").setOnMenuItemClickListener { view.movePage(i, i + 1); fill(); true }
-                        menu.add("Lesezeichen …").setOnMenuItemClickListener { editBookmark(nb, i) { fill() }; true }
-                        menu.add("Als PNG teilen").setOnMenuItemClickListener { dialog?.dismiss(); sharePng(nb, i); true }
-                        if (nb.pages.size > 1) menu.add("Löschen").setOnMenuItemClickListener {
-                            AlertDialog.Builder(this@MainActivity).setTitle("Seite ${i + 1} löschen?")
-                                .setMessage("Die Seite und alles darauf wird gelöscht.")
-                                .setPositiveButton("Löschen") { _, _ -> view.deletePage(i); fill() }
-                                .setNegativeButton("Abbrechen", null).show()
+                }.apply {
+                    background = rounded(Ink.PAPER, px(4), BORDER)
+                    clipToOutline = true
+                    setOnClickListener { view.showPage(i); dialog?.dismiss() }
+                    setOnLongClickListener { v ->
+                        if (nb.pages.size > 1) {
+                            val clip = android.content.ClipData.newPlainText("page", i.toString())
+                            v.startDragAndDrop(clip, View.DragShadowBuilder(card), i, 0)
+                            card.alpha = 0.35f
+                            true
+                        } else false
+                    }
+                }
+                card.addView(thumb, LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
+                val footer = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(context).apply {
+                        val mark = nb.pages[i].bookmark
+                        text = if (mark == null) "${i + 1}" else "${i + 1} · $mark"
+                        setTextColor(if (mark == null) MUTED else ACCENT); textSize = 13f
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(4) })
+                    addView(iconButton(R.drawable.ic_more, "Seitenoptionen") {}.apply {
+                        setPadding(px(4), px(4), px(4), px(4))
+                        setOnClickListener { anchor ->
+                            showMenu(anchor, listOfNotNull(
+                                MenuItem("Neue Seite davor", R.drawable.ic_plus) { view.insertPage(i); fill() },
+                                MenuItem("Neue Seite danach", R.drawable.ic_plus) { view.insertPage(i + 1); fill() },
+                                MenuItem("Lesezeichen …", R.drawable.ic_bookmark) { editBookmark(nb, i) { fill() } },
+                                MenuItem("Als PNG teilen", R.drawable.ic_upload) { dialog?.dismiss(); sharePng(nb, i) },
+                                if (nb.pages.size > 1) MenuItem("Löschen", R.drawable.ic_trash, danger = true) {
+                                    AlertDialog.Builder(this@MainActivity).setTitle("Seite ${i + 1} löschen?")
+                                        .setMessage("Die Seite und alles darauf wird gelöscht.")
+                                        .setPositiveButton("Löschen") { _, _ -> view.deletePage(i); fill() }
+                                        .setNegativeButton("Abbrechen", null).show()
+                                } else null,
+                            ))
+                        }
+                    }, LinearLayout.LayoutParams(px(28), px(28)))
+                }
+                card.addView(footer, LinearLayout.LayoutParams(px(120), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+                card.setOnDragListener { _, ev ->
+                    when (ev.action) {
+                        android.view.DragEvent.ACTION_DRAG_STARTED -> ev.localState is Int
+                        android.view.DragEvent.ACTION_DRAG_ENTERED -> {
+                            val from = ev.localState as? Int ?: return@setOnDragListener false
+                            if (from != i) card.background = rounded(RAISED, px(8), ACCENT)
                             true
                         }
-                        show()
+                        android.view.DragEvent.ACTION_DRAG_EXITED -> {
+                            card.background = null
+                            true
+                        }
+                        android.view.DragEvent.ACTION_DROP -> {
+                            card.background = null
+                            val from = ev.localState as? Int ?: return@setOnDragListener false
+                            if (from != i && from in nb.pages.indices) {
+                                view.movePage(from, i)
+                                fill()
+                            }
+                            true
+                        }
+                        android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                            card.background = null
+                            card.alpha = 1f
+                            true
+                        }
+                        else -> true
                     }
-                    true
                 }
-            })
+                grid.addView(card)
+            }
         }
         fill()
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(hint)
+            addView(ScrollView(context).apply { setPadding(px(16), px(4), px(16), 0); addView(grid) })
+        }
         dialog = AlertDialog.Builder(this).setTitle("Seiten")
-            .setView(ScrollView(this).apply { setPadding(px(16), px(8), px(16), 0); addView(grid) })
+            .setView(body)
             .setNegativeButton("Schließen", null)
             .show()
     }
@@ -1830,6 +1883,63 @@ class MainActivity : Activity() {
         else setPadding(px(14), px(9), px(16), px(9))
         springy(0.95f)
         setOnClickListener { click() }
+    }
+
+    private class MenuItem(val label: String, val icon: Int = 0, val danger: Boolean = false, val run: () -> Unit)
+
+    /** App-styled floating dropdown menu replacing Android's stock PopupMenu everywhere. */
+    private fun showMenu(anchor: View, items: List<MenuItem>) {
+        if (items.isEmpty()) return
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(SURFACE, px(16), BORDER)
+            elevation = px(8).toFloat()
+            setPadding(px(8), px(8), px(8), px(8))
+            minimumWidth = px(210)
+        }
+        val popup = android.widget.PopupWindow(
+            content,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true,
+        ).apply {
+            isOutsideTouchable = true
+            elevation = px(8).toFloat()
+        }
+        val dangerCol = getColor(R.color.danger)
+        val iconCol = getColor(R.color.icon)
+        for (item in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(12), px(10), px(14), px(10))
+                springy(0.97f)
+                if (item.icon != 0) {
+                    addView(ImageView(context).apply {
+                        setImageResource(item.icon)
+                        imageTintList = ColorStateList.valueOf(if (item.danger) dangerCol else iconCol)
+                    }, LinearLayout.LayoutParams(px(18), px(18)).apply { marginEnd = px(10) })
+                }
+                addView(TextView(context).apply {
+                    text = item.label
+                    setTextColor(if (item.danger) dangerCol else TEXT)
+                    textSize = 14.5f
+                    maxLines = 1
+                })
+                setOnClickListener {
+                    popup.dismiss()
+                    item.run()
+                }
+            }
+            content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        content.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val loc = IntArray(2).also { anchor.getLocationOnScreen(it) }
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val xOff = if (loc[0] + content.measuredWidth > screenW - px(12)) anchor.width - content.measuredWidth else 0
+        val yOff = if (loc[1] + anchor.height + content.measuredHeight > screenH - px(16)) -(anchor.height + content.measuredHeight + px(8)) else px(8)
+        popup.showAsDropDown(anchor, xOff, yOff)
     }
 
     private fun divider() = View(this).apply {
