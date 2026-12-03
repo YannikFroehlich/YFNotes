@@ -52,6 +52,8 @@ android {
 dependencies {
     // Front-buffered rendering (LowLatencyCanvasView) for the stroke in progress, as in YFPaint.
     implementation("androidx.graphics:graphics-core:1.0.4")
+    // Predicts where the pen goes next, drawn as a short temporary tail to hide the remaining latency.
+    implementation("androidx.input:input-motionprediction:1.0.1")
     // FileProvider for sharing exported PDFs/PNGs. graphics-core already ships this version, declared to compile against it.
     implementation("androidx.core:core:1.10.1")
     // On-device handwriting recognition for searching handwritten notes (de-DE model downloaded once on demand).

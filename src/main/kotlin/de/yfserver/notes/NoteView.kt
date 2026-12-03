@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.widget.OverScroller
+import androidx.input.motionprediction.MotionEventPredictor
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -1062,6 +1063,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             SAMSUNG_PEN_CANCEL -> MotionEvent.ACTION_CANCEL
             else -> rawAction
         }
+        // record() throws on an event stream it considers inconsistent; a missed prediction is harmless.
+        if (!samsungPenBtn) runCatching { predictor.record(e) }
         val type = e.getToolType(e.actionIndex)
         val pen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn
         if (pen) stylusSeen = true
@@ -1236,9 +1239,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun normTilt(rad: Float) = ((rad - 0.35f) / 0.85f).coerceIn(0f, 1f)
 
+    // Android 14+: system predictor; before (Tab S7+, Android 13): Kalman filter from the library.
+    private val predictor = MotionEventPredictor.newInstance(this)
+    private var writePointerId = MotionEvent.INVALID_POINTER_ID
+
     private fun startStroke(e: MotionEvent, pen: Boolean) {
         n = 0
         shaped = false
+        writePointerId = e.getPointerId(0)
         rulerEdge = Float.NaN
         if (ruler) {
             val half = RULER_DP * resources.displayMetrics.density / 2
@@ -1257,6 +1265,33 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         wet.add(pts, 1, if (tool == Tool.PENCIL) strokeTilts else null)
     }
 
+    /** Predicted pen positions in page coordinates (at current smoothed pressure/tilt) to hide display latency. */
+    private fun predictedPoints(pencil: Boolean): Triple<FloatArray?, Int, FloatArray?> {
+        val ev = runCatching { predictor.predict() }.getOrNull() ?: return Triple(null, 0, null)
+        try {
+            val idx = ev.findPointerIndex(writePointerId)
+            if (idx < 0) return Triple(null, 0, null)
+            val total = ev.historySize + 1
+            val out = FloatArray(total * 3)
+            val tilts = if (pencil) FloatArray(total) else null
+            var count = 0
+            fun append(sx: Float, sy: Float) {
+                if (rulerEdge.isNaN()) { tmp[0] = sx; tmp[1] = sy } else snapToRuler(sx, sy)
+                toPage.mapPoints(tmp)
+                out[3 * count] = tmp[0]
+                out[3 * count + 1] = tmp[1]
+                out[3 * count + 2] = lastP
+                if (tilts != null) tilts[count] = lastTilt
+                count++
+            }
+            for (h in 0 until ev.historySize) append(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h))
+            append(ev.getX(idx), ev.getY(idx))
+            return Triple(out, count, tilts)
+        } finally {
+            ev.recycle()
+        }
+    }
+
     private var shaped = false
     private var holdX = 0f
     private var holdY = 0f
@@ -1270,7 +1305,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         wet.replace(pts, n)
     }
 
-    private fun moveStroke(e: MotionEvent) {
+    private fun moveStroke(e: MotionEvent, predict: Boolean = true) {
         if (shaped) return // the shape stays as recognized until the pen lifts
         if (hypot(e.x - holdX, e.y - holdY) > HOLD_SLOP_PX) {
             holdX = e.x; holdY = e.y
@@ -1286,10 +1321,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         }
         val t = if (pencil) normTilt(e.getAxisValue(MotionEvent.AXIS_TILT)) else 0f
         addPoint(e.x, e.y, if (pen) e.pressure else FINGER_PRESSURE, t)
-        if (n > start) wet.add(
-            pts.copyOfRange(start * 3, n * 3),
+        val (predPts, predCount, predTilts) = if (predict) predictedPoints(pencil) else Triple(null, 0, null)
+        if (n > start || predCount > 0) wet.add(
+            if (n > start) pts.copyOfRange(start * 3, n * 3) else FloatArray(0),
             n - start,
-            if (tool == Tool.PENCIL) strokeTilts.copyOfRange(start, n) else null,
+            if (n > start && tool == Tool.PENCIL) strokeTilts.copyOfRange(start, n) else null,
+            predPts,
+            predCount,
+            predTilts,
         )
     }
 
@@ -1312,7 +1351,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun finishStroke(nb: Notebook, e: MotionEvent) {
         removeCallbacks(holdToShape)
-        moveStroke(e)
+        moveStroke(e, predict = false)
         val w = if (tool == Tool.HIGHLIGHTER) Ink.HIGHLIGHTER_WIDTH else size
         val tilts = if (tool == Tool.PENCIL && hasTilt && !shaped) strokeTilts.copyOf(n) else null
         val s = Stroke(tool, color, w, pts.copyOf(n * 3), tilts)

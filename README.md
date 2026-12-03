@@ -37,7 +37,6 @@ Handschrift-Notizen für Android-Tablets mit Stift, gebaut für das Galaxy Tab S
 ## Bekannte Grenzen
 
 - Der Bleistift hat noch keine Körnung und reagiert nicht auf Neigung.
-- Keine Bewegungsvorhersage beim Schreiben; ob die Latenz reicht, zeigt der Test auf dem Tablet.
 - Die Art (Seiten oder Leinwand) wird beim Anlegen festgelegt und lässt sich nicht umstellen. PDFs lassen sich nur als Seiten-Notizbuch importieren.
 - Deinstallieren löscht alle Notizbücher: vorher „Alle sichern (ZIP)“ oder Sync einrichten.
 - Sync gleicht ganze Notizbücher ab, nicht einzelne Striche: Wird dasselbe Notizbuch auf zwei Geräten geändert, entsteht eine Konflikt-Kopie statt einer Zusammenführung. Das gerade offene Notizbuch wird erst beim nächsten Sync abgeglichen.
