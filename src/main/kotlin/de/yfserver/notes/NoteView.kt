@@ -87,6 +87,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var onChange: () -> Unit = {}  // undo/redo state or tool changed
     var onEdit: () -> Unit = {}    // the notebook changed (autosave)
     var onNote: (String) -> Unit = {}
+    var onViewport: () -> Unit = {} // visible page or zoom level changed
     var onPenButtonTap: () -> Unit = {} // short click on S Pen side button while hovering (without erasing)
     /** Ruler on the screen (not the page): fingers on it move and turn it, the pen draws straight along its edges. */
     /** Fingers only scroll and zoom, even before a pen was seen (phones without a stylus: switch to write). */
@@ -328,6 +329,24 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         clampScroll()
     }
 
+    /** Resets zoom back to 100% (page fits width) while keeping the current vertical reading position. */
+    fun resetZoom() {
+        if (width == 0) return
+        scroller.forceFinished(true)
+        val centerDocY = (height / 2f - scrollY0) / scale
+        scale = fitScale()
+        scrollX0 = (width - PAGE_W * scale) / 2
+        scrollY0 = height / 2f - centerDocY * scale
+        clampScroll()
+        invalidate()
+    }
+
+    /** Zoom percentage relative to "page fits the screen width" (100 = fitWidth). */
+    fun zoomPercent(): Int {
+        val fit = fitScale()
+        return if (fit > 0f) Math.round(scale / fit * 100f) else 100
+    }
+
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (ow == 0) fitWidth() else {
             // Keep the zoom relative to the width (rotation, split screen), anchored at the top.
@@ -340,10 +359,25 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         }
     }
 
+    private var lastReportedPage = -1
+    private var lastReportedPages = -1
+    private var lastReportedZoom = -1
+
+    private fun notifyViewport() {
+        val p = currentPage()
+        val n = notebook?.pages?.size ?: 0
+        val z = zoomPercent()
+        if (p != lastReportedPage || n != lastReportedPages || z != lastReportedZoom) {
+            lastReportedPage = p; lastReportedPages = n; lastReportedZoom = z
+            onViewport()
+        }
+    }
+
     private fun clampScroll() {
         if (endless) {
             scrollX0 = scrollX0.coerceIn(width - CANVAS_LIMIT * scale, CANVAS_LIMIT * scale)
             scrollY0 = scrollY0.coerceIn(height - CANVAS_LIMIT * scale, CANVAS_LIMIT * scale)
+            notifyViewport()
             return
         }
         val cw = PAGE_W * scale
@@ -354,6 +388,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val free = height - insetTop - insetBottom
         scrollY0 = if (ch + 2 * pad <= free) insetTop + (free - ch) / 2
             else scrollY0.coerceIn(height - insetBottom - ch - pad, insetTop + pad)
+        notifyViewport()
     }
 
     /** Matrix from page i's coordinates to the screen. */

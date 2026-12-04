@@ -68,6 +68,10 @@ class MainActivity : Activity() {
     private var redoBtn: ImageButton? = null
     private var titleView: TextView? = null
     private var lastCardRect: RectF? = null
+    private var focusMode = false
+    private var setFocusMode: ((Boolean, Boolean) -> Unit)? = null
+    private var bindHover: ((View, () -> String) -> Unit)? = null
+    private var hideHover: (() -> Unit)? = null
 
     private val dp get() = resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
@@ -177,7 +181,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (open != null) closeEditor() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (open != null) {
+            if (focusMode) setFocusMode?.invoke(false, true) else closeEditor()
+        } else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     // ---------------- library ----------------
@@ -599,6 +605,8 @@ class MainActivity : Activity() {
         val closing = open
         val view = noteView
         closing?.let { store.save(it) }
+        focusMode = false; setFocusMode = null
+        hideHover?.invoke(); bindHover = null; hideHover = null
         open = null; noteView = null; wet = null
 
         val decor = window.decorView
@@ -668,6 +676,96 @@ class MainActivity : Activity() {
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
         view.onChange = { refreshTools() }
         view.onNote = { note(it) }
+
+        // S Pen & pointer hover pill for all editor toolbar controls: appears quickly and glides smoothly across buttons.
+        val barMargin = px(if (compact) 8 else 12)
+        val hoverTip = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(TEXT)
+            background = rounded(SURFACE, px(12), BORDER)
+            elevation = px(8).toFloat()
+            setPadding(px(11), px(6), px(11), px(6))
+            maxLines = 1
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        var editorRoot: FrameLayout? = null
+        var hoverAnchor: View? = null
+        var hoverShowRun: Runnable? = null
+        var hoverHideRun: Runnable? = null
+        fun cancelHoverTimers() {
+            hoverShowRun?.let { ui.removeCallbacks(it) }; hoverShowRun = null
+            hoverHideRun?.let { ui.removeCallbacks(it) }; hoverHideRun = null
+        }
+        fun hideHoverNow() {
+            cancelHoverTimers()
+            hoverAnchor = null
+            if (hoverTip.visibility == View.VISIBLE) {
+                hoverTip.animate().cancel()
+                hoverTip.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(110L).setInterpolator(Motion.EASE)
+                    .withEndAction { if (hoverAnchor == null) hoverTip.visibility = View.GONE }
+            }
+        }
+        fun showHoverNow(anchor: View, label: String) {
+            val root = editorRoot ?: return
+            if (label.isBlank() || !anchor.isAttachedToWindow || anchor.visibility != View.VISIBLE || anchor.rootView !== root.rootView) return
+            hoverAnchor = anchor
+            hoverTip.text = label
+            hoverTip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val tipW = hoverTip.measuredWidth
+            val tipH = hoverTip.measuredHeight
+            val rLoc = IntArray(2).also { root.getLocationOnScreen(it) }
+            val aLoc = IntArray(2).also { anchor.getLocationOnScreen(it) }
+            val innerW = (root.width - root.paddingLeft - root.paddingRight).coerceAtLeast(tipW + 2 * barMargin)
+            val innerH = (root.height - root.paddingTop - root.paddingBottom).coerceAtLeast(1)
+            val ax = aLoc[0] - rLoc[0] - root.paddingLeft
+            val ay = aLoc[1] - rLoc[1] - root.paddingTop
+            val tx = (ax + anchor.width / 2f - tipW / 2f).coerceIn(barMargin.toFloat(), (innerW - tipW - barMargin).toFloat())
+            val below = ay + anchor.height / 2f < innerH / 2f
+            val ty = (if (below) ay + anchor.height + px(8) else ay - tipH - px(8))
+                .toFloat().coerceIn(barMargin.toFloat(), (innerH - tipH - barMargin).coerceAtLeast(barMargin).toFloat())
+            if (hoverTip.visibility == View.VISIBLE && hoverTip.alpha > 0.2f) {
+                hoverTip.animate().cancel()
+                hoverTip.animate().translationX(tx).translationY(ty).alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(110L).setInterpolator(Motion.EASE).withEndAction(null)
+            } else {
+                hoverTip.animate().cancel()
+                hoverTip.translationX = tx
+                hoverTip.translationY = ty
+                hoverTip.alpha = 0f; hoverTip.scaleX = 0.92f; hoverTip.scaleY = 0.92f
+                hoverTip.visibility = View.VISIBLE
+                hoverTip.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(140L).setInterpolator(Motion.EASE).withEndAction(null)
+            }
+        }
+        hideHover = { hideHoverNow() }
+        bindHover = { target, labelFn ->
+            target.tooltipText = null
+            target.setOnHoverListener { v, ev ->
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_HOVER_ENTER -> {
+                        cancelHoverTimers()
+                        val alreadyUp = hoverTip.visibility == View.VISIBLE && hoverTip.alpha > 0.2f
+                        if (alreadyUp) showHoverNow(v, labelFn())
+                        else {
+                            val r = Runnable { showHoverNow(v, labelFn()) }
+                            hoverShowRun = r
+                            ui.postDelayed(r, 90L)
+                        }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_HOVER_EXIT -> {
+                        hoverShowRun?.let { ui.removeCallbacks(it) }; hoverShowRun = null
+                        val r = Runnable { hideHoverNow() }
+                        hoverHideRun = r
+                        ui.postDelayed(r, 95L)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
         var lastPenTool = Tool.PEN
         var lastPenColor = Ink.COLORS[0]
         view.onPenButtonTap = {
@@ -751,6 +849,7 @@ class MainActivity : Activity() {
         val actions = listOfNotNull(
             if (!nb.canvas) Action(R.drawable.ic_plus, "Seite hinzufügen") { view.addPage() } else null,
             if (!nb.canvas) Action(R.drawable.ic_pages, "Seiten") { pageOverview(nb) } else null,
+            Action(R.drawable.ic_focus, "Fokusmodus (Leisten ausblenden)") { setFocusMode?.invoke(!focusMode, true) },
             Action(R.drawable.ic_search, "Suchen (Handschrift & Text)") { searchDialog(nb) },
             if (!nb.canvas) Action(R.drawable.ic_bookmark, "Inhaltsverzeichnis") { tocDialog(nb) } else null,
             Action(R.drawable.ic_upload, "Teilen (PDF / PNG)") { v ->
@@ -776,7 +875,6 @@ class MainActivity : Activity() {
                 showMenu(v, hidden)
             }
         }
-        val barMargin = px(if (compact) 8 else 12)
         val cardPad = px(if (compact) 4 else 6)
         fun card() = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -793,7 +891,8 @@ class MainActivity : Activity() {
             text = nb.name; setTextColor(TEXT); textSize = if (compact) 15f else 16f
             setPadding(px(if (compact) 4 else 6), 0, px(if (compact) 8 else 12), 0); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(200)
-            setOnClickListener { renameOpen(nb) }
+            setOnClickListener { hideHover?.invoke(); renameOpen(nb) }
+            bindHover?.invoke(this) { "Notizbuch umbenennen" }
             titleView = this
         }
         undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }
@@ -853,7 +952,119 @@ class MainActivity : Activity() {
             })
             if (bottomTools != null) addView(bottomTools)
         }
+        // Subtle floating exit button shown only in focus mode (top-right corner).
+        val focusExit = FrameLayout(this).apply {
+            background = rounded(SURFACE, px(16), BORDER)
+            elevation = px(4).toFloat()
+            setPadding(cardPad, cardPad, cardPad, cardPad)
+            alpha = 0.88f
+            visibility = View.GONE
+            addView(iconButton(R.drawable.ic_focus_exit, "Fokusmodus beenden") { setFocusMode?.invoke(false, true) })
+        }
+        // Compact page & zoom pill in bottom-right: tap resets zoom to 100%, or opens page overview when at 100%.
+        val statusPill = TextView(this).apply {
+            textSize = 12f
+            setTextColor(MUTED)
+            background = rounded(SURFACE, px(14), BORDER)
+            elevation = px(3).toFloat()
+            setPadding(px(10), px(5), px(10), px(5))
+            alpha = 0.88f
+            visibility = View.GONE
+            springy(0.94f)
+            setOnClickListener {
+                hideHover?.invoke()
+                if (kotlin.math.abs(view.zoomPercent() - 100) >= 3) {
+                    view.resetZoom()
+                    note("Zoom: 100 %")
+                } else if (!nb.canvas && nb.pages.size > 1) {
+                    pageOverview(nb)
+                }
+            }
+            bindHover?.invoke(this) {
+                if (kotlin.math.abs(view.zoomPercent() - 100) >= 3) "Zoom auf 100 % zurücksetzen"
+                else "Seitenübersicht öffnen"
+            }
+        }
+        fun updateStatusPill() {
+            val z = view.zoomPercent()
+            val showZoom = kotlin.math.abs(z - 100) >= 3
+            val showPages = !nb.canvas && nb.pages.size > 1
+            val parts = listOfNotNull(
+                if (showPages) "${view.currentPage()} / ${nb.pages.size}" else null,
+                if (showZoom) "$z %" else null,
+            )
+            if (parts.isEmpty()) {
+                if (statusPill.visibility == View.VISIBLE) statusPill.reveal(false)
+            } else {
+                statusPill.text = parts.joinToString(" · ")
+                if (statusPill.visibility != View.VISIBLE) statusPill.reveal(true)
+            }
+        }
+        view.onViewport = { updateStatusPill() }
+
+        fun applyInsets() {
+            val topH = if (focusMode) 0f else top.height.toFloat()
+            val botH = if (focusMode) 0f else (bottomTools?.let { it.height + barMargin } ?: 0).toFloat()
+            view.setInsets(topH, botH)
+            val lp = statusPill.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                val wantBot = if (focusMode || bottomTools == null) barMargin else bottomTools.height + barMargin + px(8)
+                if (lp.bottomMargin != wantBot) {
+                    lp.bottomMargin = wantBot
+                    statusPill.layoutParams = lp
+                }
+            }
+        }
+
+        fun applyFocus(on: Boolean, animate: Boolean) {
+            val changed = focusMode != on
+            focusMode = on
+            applyInsets()
+            val topShift = -maxOf(top.height, px(64)).toFloat() - barMargin
+            val botShift = maxOf(bottomTools?.height ?: 0, px(64)).toFloat() + barMargin
+            if (!animate) {
+                top.animate().cancel()
+                top.visibility = if (on) View.GONE else View.VISIBLE
+                top.alpha = if (on) 0f else 1f
+                top.translationY = if (on) topShift else 0f
+                bottomTools?.let { bt ->
+                    bt.animate().cancel()
+                    bt.visibility = if (on) View.GONE else View.VISIBLE
+                    bt.alpha = if (on) 0f else 1f
+                    bt.translationY = if (on) botShift else 0f
+                }
+                focusExit.animate().cancel()
+                focusExit.visibility = if (on) View.VISIBLE else View.GONE
+                focusExit.alpha = if (on) 0.88f else 0f
+            } else {
+                if (on) {
+                    top.animate().cancel()
+                    top.animate().translationY(topShift).alpha(0f).setDuration(Motion.FADE_MS).setInterpolator(Motion.EASE)
+                        .withEndAction { if (focusMode) top.visibility = View.GONE }
+                    bottomTools?.let { bt ->
+                        bt.animate().cancel()
+                        bt.animate().translationY(botShift).alpha(0f).setDuration(Motion.FADE_MS).setInterpolator(Motion.EASE)
+                            .withEndAction { if (focusMode) bt.visibility = View.GONE }
+                    }
+                    focusExit.reveal(true)
+                    if (changed) note("Fokusmodus – oben rechts oder Zurück zum Beenden")
+                } else {
+                    top.animate().cancel()
+                    top.visibility = View.VISIBLE
+                    top.animate().translationY(0f).alpha(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring()).withEndAction(null)
+                    bottomTools?.let { bt ->
+                        bt.animate().cancel()
+                        bt.visibility = View.VISIBLE
+                        bt.animate().translationY(0f).alpha(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring()).withEndAction(null)
+                    }
+                    focusExit.reveal(false)
+                }
+            }
+        }
+        setFocusMode = { on, animate -> applyFocus(on, animate) }
+
         setContentView(FrameLayout(this).apply {
+            editorRoot = this
             addView(view)
             // Wet layer sits in an unpadded FrameLayout of its own: LowLatencyCanvasView (graphics-core 1.0.4) lays its
             // internal SurfaceView out at (l, t, r, b) instead of (0, 0, r - l, b - t). When padded by safeArea() on
@@ -861,21 +1072,32 @@ class MainActivity : Activity() {
             addView(FrameLayout(this@MainActivity).apply { addView(w.view) })
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            addView(focusExit, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = barMargin; marginEnd = barMargin
+            })
+            addView(statusPill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                bottomMargin = barMargin; marginEnd = barMargin
+            })
+            addView(hoverTip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
             safeArea()
             // The page area is what the bars leave free (bars float over the view, which fills the screen).
-            fun insets() = view.setInsets(top.height.toFloat(), (bottomTools?.let { it.height + barMargin } ?: 0).toFloat())
-            top.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
-            bottomTools?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
-            if (!keepView && animateEditor) {
+            top.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyInsets() }
+            bottomTools?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyInsets() }
+            if (keepView && focusMode) {
+                post { applyFocus(true, animate = false) }
+            } else if (!keepView && animateEditor) {
+                focusMode = false
                 alpha = 0f; scaleX = 0.96f; scaleY = 0.96f
                 animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
             } else if (!keepView) {
+                focusMode = false
                 for ((v, dy) in listOf(top to -28f, bottomTools to 28f)) v?.apply {
                     alpha = 0f
                     translationY = dy * dp
                     animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(Motion.ENTER_MS).setInterpolator(Spring())
                 }
             }
+            post { updateStatusPill() }
         })
         refreshTools()
     }
@@ -926,38 +1148,47 @@ class MainActivity : Activity() {
             GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, dotOff, dotOff, px(5), px(5))
         tool(R.drawable.ic_eraser, "Radierer", null) { b ->
             b.foreground = if (view.partialErase) dot else null
-            b.tooltipText = if (view.partialErase) "Radierer (Bereich), nochmal tippen: ganze Striche"
-                else "Radierer (ganze Striche), nochmal tippen: Bereich"
+            b.contentDescription = if (view.partialErase) "Radierer · Bereich" else "Radierer · Ganze Striche"
         }
         tool(R.drawable.ic_lasso, "Lasso", null, lasso = true)
-        tool(R.drawable.ic_laser, "Laserpointer: Strich leuchtet kurz und verschwindet", null, laser = true)
-        tool(R.drawable.ic_text, "Text und Bilder: tippen = neuer Text, ziehen = verschieben, Ecke = Größe, oben = drehen", null, text = true)
+        tool(R.drawable.ic_laser, "Laserpointer", null, laser = true)
+        tool(R.drawable.ic_text, "Text & Bilder", null, text = true)
         refreshers += { pill.moveTo(active) }
         row.addView(divider())
-        row.addView(iconButton(R.drawable.ic_ruler, "Lineal: mit Fingern verschieben und drehen, Stift an der Kante zieht gerade Linien") {
+        row.addView(iconButton(R.drawable.ic_ruler, "Lineal") {
             view.ruler = !view.ruler
             refreshTools()
-        }.also { b -> refreshers += { b.background = if (view.ruler) rounded(RAISED, px(12)) else null } })
+        }.also { b -> refreshers += {
+            b.background = if (view.ruler) rounded(RAISED, px(12)) else null
+            b.contentDescription = if (view.ruler) "Lineal ausblenden" else "Lineal einblenden"
+        } })
         view.fingerScrolls = prefs.getBoolean("finger_scrolls", false)
-        row.addView(iconButton(R.drawable.ic_hand, "Finger: schreiben oder nur scrollen") {
+        row.addView(iconButton(R.drawable.ic_hand, "Finger") {
             view.fingerScrolls = !view.fingerScrolls
             prefs.edit().putBoolean("finger_scrolls", view.fingerScrolls).apply()
             note(if (view.fingerScrolls) "Finger scrollt, nur der Stift schreibt" else "Finger schreibt (bis ein Stift benutzt wird)")
             refreshTools()
-        }.also { b -> refreshers += { b.background = if (view.fingerScrolls) rounded(RAISED, px(12)) else null } })
+        }.also { b -> refreshers += {
+            b.background = if (view.fingerScrolls) rounded(RAISED, px(12)) else null
+            b.contentDescription = if (view.fingerScrolls) "Finger: nur scrollen" else "Finger: schreibt"
+        } })
         val swatchPx = px(if (compact) 26 else 28)
         val swatchMargin = px(if (compact) 3 else 4)
-        for (c in Ink.COLORS) colorRow.addView(View(this).apply {
+        val colorNames = arrayOf("Schwarz", "Blau", "Rot", "Grün", "Gelb", "Orange")
+        for ((ci, c) in Ink.COLORS.withIndex()) colorRow.addView(View(this).apply {
             val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
             background = ring
-            contentDescription = "Farbe"
+            val cname = colorNames.getOrElse(ci) { "Farbe" }
+            contentDescription = cname
             springy(0.85f)
             setOnClickListener {
+                hideHover?.invoke()
                 // With a lasso selection a color recolors it; otherwise it picks the pen color.
                 if (view.hasSelection) view.recolorSelection(c)
                 else { view.color = c; view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false; view.invalidate() }
                 refreshTools()
             }
+            bindHover?.invoke(this) { if (view.hasSelection) "Umfärben: $cname" else cname }
             refreshers += {
                 val on = !view.eraser && !view.lasso && !view.laser && view.color == c
                 // Black would vanish on the dark bar without a visible rim.
@@ -966,14 +1197,35 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(swatchPx, swatchPx).apply { // fixed size: the ring marks the choice, nothing moves
             marginStart = swatchMargin; marginEnd = swatchMargin
         })
+        val customSwatch = ColorPickerSwatch(this).apply {
+            accentColor = ACCENT
+            innerFallback = SURFACE
+            contentDescription = "Farbwähler"
+            springy(0.85f)
+            setOnClickListener { v -> hideHover?.invoke(); colorPickerPopup(v) }
+            bindHover?.invoke(this) {
+                if (view.color !in Ink.COLORS) "Farbwähler · #%06X".format(view.color and 0xFFFFFF) else "Farbwähler"
+            }
+        }
+        colorRow.addView(customSwatch, LinearLayout.LayoutParams(swatchPx, swatchPx).apply {
+            marginStart = swatchMargin; marginEnd = swatchMargin
+        })
+        refreshers += {
+            val isCustom = view.color !in Ink.COLORS
+            customSwatch.customColor = if (isCustom) view.color else null
+            customSwatch.active = !view.eraser && !view.lasso && !view.laser && isCustom
+        }
         colorRow.addView(divider())
         val widthBtnPx = px(if (compact) 36 else 40)
+        val widthNames = arrayOf("Fein", "Mittel", "Dick")
         for ((i, s) in Ink.WIDTHS.withIndex()) colorRow.addView(FrameLayout(this).apply {
-            contentDescription = "Stärke ${i + 1}"
+            val wname = "Strichstärke: ${widthNames.getOrElse(i) { "${i + 1}" }}"
+            contentDescription = wname
             addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
                 FrameLayout.LayoutParams(px(6 + 5 * i), px(6 + 5 * i), Gravity.CENTER))
             springy()
-            setOnClickListener { view.size = s; refreshTools() }
+            setOnClickListener { hideHover?.invoke(); view.size = s; refreshTools() }
+            bindHover?.invoke(this) { wname }
             refreshers += {
                 // Sizes stay in place for the highlighter (fixed width), only dimmed: the bar must not jump under the pen.
                 val sized = view.tool != Tool.HIGHLIGHTER || view.eraser || view.lasso
@@ -995,6 +1247,201 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Recently picked custom colors (persisted, max 8, newest first). */
+    private var recentColors: List<Int>
+        get() = (prefs.getString("recent_colors", "") ?: "").split(',').mapNotNull { it.toIntOrNull() }.distinct().take(8)
+        set(v) { prefs.edit().putString("recent_colors", v.distinct().take(8).joinToString(",")).apply() }
+
+    private fun rememberColor(c: Int) {
+        if (c in Ink.COLORS) return
+        recentColors = (listOf(c) + recentColors.filter { it != c }).take(8)
+    }
+
+    /** Floating HSV color picker popup with brightness slider, hex input, pastel/highlighter tones, and recent colors. */
+    private fun colorPickerPopup(anchor: View) {
+        val view = noteView ?: return
+        val start = view.color
+        val forSelection = view.hasSelection
+        val wheel = ColorWheel(this)
+        android.graphics.Color.colorToHSV(start, wheel.hsv)
+        fun onColor(c: Int) = if (android.graphics.Color.luminance(c) > 0.5f) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        fun labelTile(text: String, c: Int) = TextView(this).apply {
+            this.text = text; textSize = 11.5f; setTextColor(onColor(c))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(10), 0, 0, 0)
+            setBackgroundColor(c)
+        }
+        val oldTile = labelTile("Alt", start)
+        val newTile = labelTile("Neu", start)
+        val hex = EditText(this).apply {
+            isSingleLine = true; hint = "#RRGGBB"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            textSize = 13f; setTextColor(TEXT)
+            background = rounded(RAISED, px(8), BORDER)
+            setPadding(px(8), 0, px(8), 0)
+        }
+        val valLabel = TextView(this).apply { setTextColor(MUTED); textSize = 12f }
+        val valSlider = android.widget.SeekBar(this).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(ACCENT)
+            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressBackgroundTintList = ColorStateList.valueOf(BORDER)
+            contentDescription = "Helligkeit"
+        }
+        var syncing = false
+        var picked = start
+        fun current() = android.graphics.Color.HSVToColor(wheel.hsv)
+        fun applyLive(c: Int) {
+            picked = c
+            if (!forSelection) {
+                view.color = c
+                view.eraser = false; view.lasso = false; view.laser = false; view.textTool = false
+                view.invalidate()
+                refreshTools()
+            }
+        }
+        fun syncUi(fromHex: Boolean = false) {
+            val c = current()
+            newTile.setBackgroundColor(c)
+            newTile.setTextColor(onColor(c))
+            wheel.invalidate()
+            syncing = true
+            valSlider.progress = Math.round(wheel.hsv[2] * 100f)
+            valLabel.text = "Helligkeit · ${valSlider.progress} %"
+            if (!fromHex) hex.setText("#%06X".format(c and 0xFFFFFF))
+            syncing = false
+            if (c != picked) applyLive(c)
+        }
+        fun pickColor(c: Int) {
+            android.graphics.Color.colorToHSV(c, wheel.hsv)
+            syncUi()
+        }
+        wheel.onPick = { syncUi() }
+        valSlider.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                if (!syncing && fromUser) { wheel.hsv[2] = p / 100f; syncUi() }
+            }
+            override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+        })
+        hex.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (syncing) return
+                val t = s.toString().trim().removePrefix("#")
+                val rgb = t.takeIf { it.length == 6 }?.toIntOrNull(16) ?: return
+                android.graphics.Color.colorToHSV(rgb or 0xFF000000.toInt(), wheel.hsv)
+                syncUi(fromHex = true)
+            }
+        })
+        oldTile.setOnClickListener { pickColor(start) }
+
+        val pastels = intArrayOf(
+            0xFFFFF176.toInt(), // Pastel yellow
+            0xFFA5D6A7.toInt(), // Mint
+            0xFF81D4FA.toInt(), // Sky
+            0xFFCE93D8.toInt(), // Lavender
+            0xFFF48FB1.toInt(), // Rose
+            0xFFFFAB91.toInt(), // Peach
+        )
+        fun dot(c: Int, onClick: () -> Unit, onLong: (() -> Unit)? = null) = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(c)
+                setStroke(px(1), if (android.graphics.Color.luminance(c) < 0.05f) MUTED else BORDER)
+            }
+            springy(0.86f)
+            setOnClickListener { onClick() }
+            if (onLong != null) setOnLongClickListener { onLong(); true }
+        }
+        val pastelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (c in pastels) pastelRow.addView(dot(c, { pickColor(c) }),
+            LinearLayout.LayoutParams(px(26), px(26)).apply { marginEnd = px(8) })
+
+        val recentLabel = TextView(this).apply {
+            text = "Zuletzt benutzt (gedrückt halten: entfernen)"; setTextColor(MUTED); textSize = 11.5f
+            setPadding(0, px(12), 0, px(6))
+        }
+        val recentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun fillRecent() {
+            val list = recentColors
+            recentRow.removeAllViews()
+            val vis = if (list.isEmpty()) View.GONE else View.VISIBLE
+            recentLabel.visibility = vis; recentRow.visibility = vis
+            for (c in list) recentRow.addView(dot(c, { pickColor(c) }, {
+                recentColors = recentColors.filter { it != c }
+                fillRecent()
+            }), LinearLayout.LayoutParams(px(26), px(26)).apply { marginEnd = px(8) })
+        }
+        fillRecent()
+        syncUi()
+
+        val wheelSize = px(if (compact) 184 else 212)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), px(12), px(14), px(14))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(context).apply {
+                    text = if (forSelection) "Auswahl umfärben" else "Farbe"
+                    setTextColor(TEXT); textSize = 15f; setTypeface(null, android.graphics.Typeface.BOLD)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(hex, LinearLayout.LayoutParams(px(90), px(32)))
+            })
+            addView(wheel, LinearLayout.LayoutParams(wheelSize, wheelSize).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(10)
+            })
+            addView(valLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(10) })
+            addView(valSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = rounded(android.graphics.Color.TRANSPARENT, px(8))
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, px(8).toFloat())
+                }
+                addView(oldTile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                addView(newTile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(30)).apply { topMargin = px(10) })
+            addView(TextView(context).apply {
+                text = "Pastell / Textmarker"; setTextColor(MUTED); textSize = 11.5f
+                setPadding(0, px(12), 0, px(6))
+            })
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(pastelRow) })
+            addView(recentLabel)
+            addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(recentRow) })
+        }
+        val card = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            background = rounded(SURFACE, px(16), BORDER)
+            elevation = px(8).toFloat()
+            addView(box)
+        }
+        val popW = minOf(px(if (compact) 268 else 292), resources.displayMetrics.widthPixels - px(24))
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(popW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(screenH - px(64), View.MeasureSpec.AT_MOST),
+        )
+        val popH = minOf(card.measuredHeight, screenH - px(64))
+        val popup = android.widget.PopupWindow(card, popW, popH, true).apply {
+            isOutsideTouchable = true
+            elevation = px(8).toFloat()
+            setOnDismissListener {
+                if (picked != start) {
+                    rememberColor(picked)
+                    if (forSelection && view.hasSelection) view.recolorSelection(picked)
+                }
+            }
+        }
+        val loc = IntArray(2).also { anchor.getLocationOnScreen(it) }
+        val xOff = ((loc[0] + anchor.width / 2 - popW / 2).coerceIn(px(12), screenW - popW - px(12))) - loc[0]
+        val yOff = if (loc[1] + anchor.height + popH > screenH - px(16)) -(anchor.height + popH + px(8)) else px(8)
+        popup.showAsDropDown(anchor, xOff, yOff)
+    }
+
     /** A saved pen: tool, color and width, picked with one tap. */
     private data class Favorite(val tool: Tool, val color: Int, val size: Float)
 
@@ -1010,6 +1457,7 @@ class MainActivity : Activity() {
 
     /** Floating dropdown menu for saved pen favorites (replaces inline icons; always high-contrast in dark mode). */
     private fun favoritesMenu(anchor: View) {
+        hideHover?.invoke()
         val view = noteView ?: return
         val sizeNames = arrayOf("Fein", "Mittel", "Dick")
         val content = LinearLayout(this).apply {
@@ -2077,7 +2525,8 @@ class MainActivity : Activity() {
         setPadding(pad, pad, pad, pad)
         layoutParams = LinearLayout.LayoutParams(sz, sz)
         springy()
-        setOnClickListener { click() }
+        bindHover?.invoke(this) { contentDescription?.toString().orEmpty() }
+        setOnClickListener { hideHover?.invoke(); click() }
     }
 
     private fun pill(label: String, icon: Int, click: () -> Unit) = TextView(this).apply {
@@ -2097,6 +2546,7 @@ class MainActivity : Activity() {
 
     /** App-styled floating dropdown menu replacing Android's stock PopupMenu everywhere. */
     private fun showMenu(anchor: View, items: List<MenuItem>) {
+        hideHover?.invoke()
         if (items.isEmpty()) return
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
