@@ -233,8 +233,9 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     fun addPage() {
         val nb = notebook ?: return
         insertPage(nb.pages.size)
-        // Scroll so the new page is in view
-        scrollY0 = min(scrollY0, height - pageTop(nb.pages.size - 1) * scale - (PAGE_H * scale).coerceAtMost(height * 0.8f))
+        // Scroll so the new page is in view above the bottom toolbar
+        val free = (height - insetTop - insetBottom).coerceAtLeast(1f)
+        scrollY0 = min(scrollY0, height - insetBottom - pageTop(nb.pages.size - 1) * scale - (PAGE_H * scale).coerceAtMost(free * 0.8f))
         clampScroll()
         invalidate()
         onNote("Seite ${nb.pages.size} hinzugefügt")
@@ -302,7 +303,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     // ---- layout ----
     private val endless get() = notebook?.canvas == true
     private fun pageTop(i: Int) = if (endless) 0f else i * (PAGE_H + PAGE_GAP)
-    private fun fitScale() = if (width > 0) width * 0.92f / PAGE_W else 1f
+    private fun fitRatio(w: Int) = if (w / resources.displayMetrics.density < 520f) 0.96f else 0.92f
+    private fun fitScale() = if (width > 0) width * fitRatio(width) / PAGE_W else 1f
     private fun contentHeight() = (notebook?.pages?.size ?: 1) * (PAGE_H + PAGE_GAP) - PAGE_GAP
 
     // Screen space covered by the floating bars (px): pages are laid out and centered between them.
@@ -329,7 +331,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (ow == 0) fitWidth() else {
             // Keep the zoom relative to the width (rotation, split screen), anchored at the top.
-            val rel = scale / (ow * 0.92f / PAGE_W)
+            val rel = scale / (ow * fitRatio(ow) / PAGE_W)
             val docY = -scrollY0 / scale
             scale = fitScale() * rel
             scrollY0 = -docY * scale
@@ -1533,9 +1535,12 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             return
         }
         val cw = PAGE_W * scale; val ch = contentHeight() * scale; val pad = PAGE_GAP * scale
+        val free = height - insetTop - insetBottom
+        val minY = if (ch + 2 * pad <= free) (insetTop + (free - ch) / 2).toInt() else (height - insetBottom - ch - pad).toInt()
+        val maxY = if (ch + 2 * pad <= free) minY else (insetTop + pad).toInt()
         scroller.fling(scrollX0.toInt(), scrollY0.toInt(), vx.toInt(), vy.toInt(),
             min(width - cw - pad, pad).toInt(), max(width - cw - pad, pad).toInt(),
-            min(height - ch - pad, pad).toInt(), pad.toInt())
+            minY, maxY)
         postInvalidateOnAnimation()
     }
 

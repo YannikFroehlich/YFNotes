@@ -71,6 +71,7 @@ class MainActivity : Activity() {
 
     private val dp get() = resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
+    private val compact get() = resources.configuration.screenWidthDp < 520
     private val SURFACE get() = getColor(R.color.surface)
     private val TEXT get() = getColor(R.color.text)
     private val MUTED get() = getColor(R.color.muted)
@@ -198,16 +199,17 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(e: android.text.Editable?) { libQuery = e.toString().trim(); render() }
             })
         }
+        val side = px(if (compact) 16 else 24)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(px(24), px(24), px(24), px(8))
+            setPadding(side, px(if (compact) 16 else 24), side, px(8))
             addView(ImageView(context).apply { setImageResource(R.drawable.logo) }, LinearLayout.LayoutParams(px(36), px(36)))
             addView(TextView(context).apply {
                 text = "YFNotes"; textSize = 24f; setTextColor(TEXT); setPadding(px(12), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             // Phones: just the plus, the label doesn't fit next to the name.
-            addView(pill(if (resources.configuration.screenWidthDp < 520) "" else "Neues Notizbuch", R.drawable.ic_plus) { newNotebook() }
+            addView(pill(if (compact) "" else "Neues Notizbuch", R.drawable.ic_plus) { newNotebook() }
                 .apply { contentDescription = "Neues Notizbuch" })
             addView(iconButton(R.drawable.ic_search, "Notizbücher durchsuchen") {
                 if (search.visibility == View.VISIBLE) { search.setText(""); search.visibility = View.GONE; hideKeyboard(search) } // closes and clears
@@ -226,13 +228,13 @@ class MainActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginStart = px(8) })
         }
-        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(px(24), px(4), px(24), px(8)) }
+        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(side, px(4), side, px(8)) }
         val filterScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(filters)
         }
         val empty = TextView(this).apply {
             text = "Noch keine Notizbücher. Oben rechts eins anlegen."
-            setTextColor(MUTED); textSize = 16f; setPadding(px(24), px(24), px(24), px(24)); visibility = View.GONE
+            setTextColor(MUTED); textSize = 16f; setPadding(side, px(24), side, px(24)); visibility = View.GONE
         }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
@@ -242,12 +244,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 addView(header)
                 addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(px(24), 0, px(24), px(8))
+                    setMargins(side, 0, side, px(8))
                 })
                 addView(filterScroll)
                 addView(empty)
                 addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(px(16), 0, px(16), px(24))
+                    val gm = px(if (compact) 8 else 16)
+                    setMargins(gm, 0, gm, px(24))
                 })
             })
         })
@@ -292,7 +295,8 @@ class MainActivity : Activity() {
                     else -> "Hier ist noch nichts. „Neues Notizbuch“ legt eins hier an."
                 }
                 empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-                val col = (resources.displayMetrics.widthPixels - px(32)) / grid.columnCount
+                val avail = grid.width.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels - px(if (compact) 16 else 32))
+                val col = avail / grid.columnCount
                 for ((k, info) in list.withIndex()) {
                     val card = notebookCard(info, col)
                     if (first) card.apply { // cards fly in once, not on every typed letter
@@ -537,7 +541,7 @@ class MainActivity : Activity() {
         lastCardRect = RectF(card)
         // Compute where page 0 lands in NoteView.fitWidth()
         val cPos = IntArray(2).also { content.getLocationOnScreen(it) }
-        val s = content.width * 0.92f / PAGE_W
+        val s = content.width * (if (compact) 0.96f else 0.92f) / PAGE_W
         val pw = PAGE_W * s
         val ph = PAGE_H * s
         val left = (content.width - pw) / 2f + (cPos[0] - origin[0])
@@ -721,9 +725,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(SURFACE, px(18), BORDER)
             elevation = px(4).toFloat()
-            setPadding(px(6), px(6), px(6), px(6))
+            val pad = px(if (compact) 4 else 6)
+            setPadding(pad, pad, pad, pad)
             visibility = View.GONE
-            addView(TextView(context).apply { text = "Auswahl"; setTextColor(MUTED); textSize = 14f; setPadding(px(10), 0, px(6), 0) })
+            if (!compact) addView(TextView(context).apply { text = "Auswahl"; setTextColor(MUTED); textSize = 14f; setPadding(px(10), 0, px(6), 0) })
             addView(iconButton(R.drawable.ic_copy, "Kopieren") {
                 view.selectionContent().let { (s, i) -> Clip.nb = nb.id; Clip.strokes = s; Clip.items = i }
                 note("Kopiert: in jedem Notizbuch über „Einfügen“ einfügen")
@@ -731,7 +736,9 @@ class MainActivity : Activity() {
             addView(iconButton(R.drawable.ic_duplicate, "Duplizieren") { view.duplicateSelection() })
             if (moveBtn != null) addView(moveBtn)
             addView(iconButton(R.drawable.ic_trash, "Löschen") { view.deleteSelection() })
-            addView(TextView(context).apply { text = "Farbe antippen: umfärben"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
+            if (resources.configuration.screenWidthDp >= 560) {
+                addView(TextView(context).apply { text = "Farbe antippen: umfärben"; setTextColor(MUTED); textSize = 13f; setPadding(px(6), 0, px(10), 0) })
+            }
         }
         view.onSelection = { on ->
             moveBtn?.visibility = if (nb.pages.size > 1) View.VISIBLE else View.GONE
@@ -769,26 +776,29 @@ class MainActivity : Activity() {
                 showMenu(v, hidden)
             }
         }
+        val barMargin = px(if (compact) 8 else 12)
+        val cardPad = px(if (compact) 4 else 6)
         fun card() = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(SURFACE, px(18), BORDER)
+            background = rounded(SURFACE, px(if (compact) 16 else 18), BORDER)
             elevation = px(4).toFloat()
-            setPadding(px(6), px(6), px(6), px(6))
+            setPadding(cardPad, cardPad, cardPad, cardPad)
         }
         fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val pens = row()
         val colors = row()
         buildTools(pens, colors)
         val title = TextView(this).apply {
-            text = nb.name; setTextColor(TEXT); textSize = 16f; setPadding(px(6), 0, px(12), 0); maxLines = 1
+            text = nb.name; setTextColor(TEXT); textSize = if (compact) 15f else 16f
+            setPadding(px(if (compact) 4 else 6), 0, px(if (compact) 8 else 12), 0); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = px(200)
             setOnClickListener { renameOpen(nb) }
             titleView = this
         }
         undoBtn = iconButton(R.drawable.ic_undo, "Rückgängig") { view.undo() }
         redoBtn = iconButton(R.drawable.ic_redo, "Wiederholen") { view.redo() }
-        val room = resources.configuration.screenWidthDp * dp - px(24) // the bar's 12 dp margins
+        val room = resources.configuration.screenWidthDp * dp - 2 * barMargin // the bar's horizontal margins
         /** Hides actions from the end until [bar] fits the screen; false if it doesn't fit even then. */
         fun fit(bar: View): Boolean {
             actionButtons.forEach { it.visibility = View.VISIBLE }
@@ -818,33 +828,42 @@ class MainActivity : Activity() {
                 bar.removeViewAt(i + 1) // its divider
                 bar.removeView(v)
             }
-            title.maxWidth = px(140)
+            title.maxWidth = px(if (compact) 110 else 140)
             fit(bar)
             fun scroller(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
-            card().apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                addView(scroller(pens)); addView(scroller(colors))
+            if (resources.configuration.screenWidthDp >= 600) {
+                // Landscape phone / medium width: keep bottom tools in one single row to preserve vertical writing space.
+                val combined = row().apply { addView(pens); addView(divider()); addView(colors) }
+                card().apply { addView(scroller(combined)) }
+            } else {
+                card().apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    addView(scroller(pens)); addView(scroller(colors))
+                }
             }
         }
-        val top = FrameLayout(this).apply { setPadding(px(12), px(12), px(12), px(12)); clipToPadding = false; addView(bar) }
+        val top = FrameLayout(this).apply { setPadding(barMargin, barMargin, barMargin, barMargin); clipToPadding = false; addView(bar) }
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(px(12), 0, px(12), px(12)); clipToPadding = false
+            setPadding(barMargin, 0, barMargin, barMargin); clipToPadding = false
             addView(selBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = if (bottomTools == null) px(16) else px(10)
+                bottomMargin = if (bottomTools == null) px(16) else px(8)
             })
             if (bottomTools != null) addView(bottomTools)
         }
         setContentView(FrameLayout(this).apply {
             addView(view)
-            addView(w.view)
+            // Wet layer sits in an unpadded FrameLayout of its own: LowLatencyCanvasView (graphics-core 1.0.4) lays its
+            // internal SurfaceView out at (l, t, r, b) instead of (0, 0, r - l, b - t). When padded by safeArea() on
+            // edge-to-edge / cutout phones, that doubled the status-bar offset and drew live ink ~1 cm below the pen.
+            addView(FrameLayout(this@MainActivity).apply { addView(w.view) })
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             safeArea()
             // The page area is what the bars leave free (bars float over the view, which fills the screen).
-            fun insets() = view.setInsets(top.height.toFloat(), (bottomTools?.let { it.height + px(12) } ?: 0).toFloat())
+            fun insets() = view.setInsets(top.height.toFloat(), (bottomTools?.let { it.height + barMargin } ?: 0).toFloat())
             top.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
             bottomTools?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> insets() }
             if (!keepView && animateEditor) {
@@ -902,8 +921,9 @@ class MainActivity : Activity() {
                 }
             }
         for (t in listOf(Tool.PEN, Tool.BALLPOINT, Tool.PENCIL, Tool.HIGHLIGHTER)) tool(TOOL_ICONS.getValue(t), TOOL_NAMES.getValue(t), t)
+        val dotOff = px(if (compact) 25 else 29)
         val dot = android.graphics.drawable.InsetDrawable( // small dot: area eraser
-            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, px(29), px(29), px(5), px(5))
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) }, dotOff, dotOff, px(5), px(5))
         tool(R.drawable.ic_eraser, "Radierer", null) { b ->
             b.foreground = if (view.partialErase) dot else null
             b.tooltipText = if (view.partialErase) "Radierer (Bereich), nochmal tippen: ganze Striche"
@@ -925,6 +945,8 @@ class MainActivity : Activity() {
             note(if (view.fingerScrolls) "Finger scrollt, nur der Stift schreibt" else "Finger schreibt (bis ein Stift benutzt wird)")
             refreshTools()
         }.also { b -> refreshers += { b.background = if (view.fingerScrolls) rounded(RAISED, px(12)) else null } })
+        val swatchPx = px(if (compact) 26 else 28)
+        val swatchMargin = px(if (compact) 3 else 4)
         for (c in Ink.COLORS) colorRow.addView(View(this).apply {
             val ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
             background = ring
@@ -941,10 +963,11 @@ class MainActivity : Activity() {
                 // Black would vanish on the dark bar without a visible rim.
                 ring.setStroke(px(if (on) 3 else 1), if (on) ACCENT else if (android.graphics.Color.luminance(c) < 0.05f) MUTED else BORDER)
             }
-        }, LinearLayout.LayoutParams(px(28), px(28)).apply { // fixed size: the ring marks the choice, nothing moves
-            marginStart = px(4); marginEnd = px(4)
+        }, LinearLayout.LayoutParams(swatchPx, swatchPx).apply { // fixed size: the ring marks the choice, nothing moves
+            marginStart = swatchMargin; marginEnd = swatchMargin
         })
         colorRow.addView(divider())
+        val widthBtnPx = px(if (compact) 36 else 40)
         for ((i, s) in Ink.WIDTHS.withIndex()) colorRow.addView(FrameLayout(this).apply {
             contentDescription = "Stärke ${i + 1}"
             addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(TEXT) } },
@@ -958,7 +981,7 @@ class MainActivity : Activity() {
                 isEnabled = sized
                 background = if (sized && view.size == s) rounded(RAISED, px(12)) else null
             }
-        }, LinearLayout.LayoutParams(px(40), px(40)))
+        }, LinearLayout.LayoutParams(widthBtnPx, widthBtnPx))
         colorRow.addView(divider())
         val starBtn = iconButton(R.drawable.ic_star, "Stift-Favoriten") {}.apply {
             setOnClickListener { v -> favoritesMenu(v) }
@@ -1105,14 +1128,13 @@ class MainActivity : Activity() {
         }
 
         rebuild()
+        content.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val loc = IntArray(2).also { anchor.getLocationOnScreen(it) }
-        val inBottomHalf = loc[1] > resources.displayMetrics.heightPixels / 2
-        if (inBottomHalf) {
-            content.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-            popup.showAsDropDown(anchor, 0, -(anchor.height + content.measuredHeight + px(8)))
-        } else {
-            popup.showAsDropDown(anchor, 0, px(8))
-        }
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val xOff = if (loc[0] + content.measuredWidth > screenW - px(12)) anchor.width - content.measuredWidth else 0
+        val yOff = if (loc[1] + anchor.height + content.measuredHeight > screenH - px(16)) -(anchor.height + content.measuredHeight + px(8)) else px(8)
+        popup.showAsDropDown(anchor, xOff, yOff)
     }
 
     private fun refreshTools() {
@@ -1125,7 +1147,10 @@ class MainActivity : Activity() {
     /** All pages as thumbnails: tap jumps there, long-press and drag reorders, ⋮ menu inserts/bookmarks/deletes. */
     private fun pageOverview(nb: Notebook) {
         val view = noteView ?: return
-        val grid = GridLayout(this).apply { columnCount = maxOf(2, (resources.configuration.screenWidthDp - 64) / 150) }
+        val availDp = (resources.configuration.screenWidthDp - 96).coerceAtLeast(220)
+        val cols = maxOf(2, availDp / 140)
+        val thumbW = px(((availDp / cols) - 16).coerceIn(96, 128))
+        val grid = GridLayout(this).apply { columnCount = cols }
         var dialog: AlertDialog? = null
         val hint = TextView(this).apply {
             text = "Zum Verschieben eine Seite gedrückt halten und auf die gewünschte Position ziehen."
@@ -1159,7 +1184,7 @@ class MainActivity : Activity() {
                         } else false
                     }
                 }
-                card.addView(thumb, LinearLayout.LayoutParams(px(120), (px(120) * PAGE_H / PAGE_W).toInt()))
+                card.addView(thumb, LinearLayout.LayoutParams(thumbW, (thumbW * PAGE_H / PAGE_W).toInt()))
                 val footer = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1187,7 +1212,7 @@ class MainActivity : Activity() {
                         }
                     }, LinearLayout.LayoutParams(px(28), px(28)))
                 }
-                card.addView(footer, LinearLayout.LayoutParams(px(120), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
+                card.addView(footer, LinearLayout.LayoutParams(thumbW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(2) })
                 card.setOnDragListener { _, ev ->
                     when (ev.action) {
                         android.view.DragEvent.ACTION_DRAG_STARTED -> ev.localState is Int
@@ -1255,18 +1280,21 @@ class MainActivity : Activity() {
             setPadding(0, px(4), 0, px(8))
         })
         val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (pc in PaperColor.entries) {
+        val swatchSize = px(if (compact) 34 else 40)
+        val swatchPad = px(if (compact) 5 else 8)
+        for ((idx, pc) in PaperColor.entries.withIndex()) {
             val swatch = View(this)
             val label = TextView(this).apply {
-                text = pc.label; textSize = 12f; gravity = Gravity.CENTER
+                text = pc.label; textSize = if (compact) 11f else 12f; gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(0, px(5), 0, 0)
             }
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(px(8), px(8), px(8), px(8))
+                setPadding(swatchPad, px(8), swatchPad, px(8))
                 springy(0.95f)
-                addView(swatch, LinearLayout.LayoutParams(px(40), px(40)))
+                addView(swatch, LinearLayout.LayoutParams(swatchSize, swatchSize))
                 addView(label)
                 setOnClickListener {
                     pickedColor = pc
@@ -1284,7 +1312,7 @@ class MainActivity : Activity() {
                 label.setTextColor(if (on) ACCENT else TEXT)
             }
             colorRow.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = px(8)
+                marginEnd = if (idx < PaperColor.entries.lastIndex) px(if (compact) 6 else 8) else 0
             })
         }
         root.addView(colorRow)
@@ -1297,7 +1325,8 @@ class MainActivity : Activity() {
         })
         val cols = if (resources.configuration.screenWidthDp >= 560) 4 else 2
         val grid = GridLayout(this).apply { columnCount = cols }
-        val cardW = px(if (cols == 4) 104 else 120)
+        val availDp = (resources.configuration.screenWidthDp - 88).coerceAtLeast(220)
+        val cardW = px(((availDp / cols) - 20).coerceIn(88, if (cols == 4) 104 else 120))
         val cardH = (cardW * PAGE_H / PAGE_W).toInt()
         for (p in all) {
             val preview = object : View(this) {
@@ -1997,7 +2026,7 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
             addView(TextView(context).apply {
                 this.text = text; textSize = 14f; setTextColor(TEXT); gravity = Gravity.CENTER
-                maxWidth = px(520)
+                maxWidth = minOf(px(520), resources.displayMetrics.widthPixels - px(32))
                 background = rounded(SURFACE, px(22), BORDER)
                 elevation = px(6).toFloat()
                 setPadding(px(18), px(11), px(18), px(11))
@@ -2010,7 +2039,7 @@ class MainActivity : Activity() {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = px(76) - pad // below the toolbar
+            y = px(if (compact) 68 else 76) - pad // below the toolbar
             windowAnimations = R.style.YF_CardAnimation
         })
         noteCard = v
@@ -2043,8 +2072,10 @@ class MainActivity : Activity() {
         contentDescription = label
         tooltipText = label
         scaleType = ImageView.ScaleType.CENTER_INSIDE
-        setPadding(px(9), px(9), px(9), px(9))
-        layoutParams = LinearLayout.LayoutParams(px(40), px(40))
+        val pad = px(if (compact) 7 else 9)
+        val sz = px(if (compact) 36 else 40)
+        setPadding(pad, pad, pad, pad)
+        layoutParams = LinearLayout.LayoutParams(sz, sz)
         springy()
         setOnClickListener { click() }
     }
@@ -2121,6 +2152,7 @@ class MainActivity : Activity() {
 
     private fun divider() = View(this).apply {
         setBackgroundColor(BORDER)
-        layoutParams = LinearLayout.LayoutParams(px(1), px(24)).apply { marginStart = px(6); marginEnd = px(6) }
+        val m = px(if (compact) 4 else 6)
+        layoutParams = LinearLayout.LayoutParams(px(1), px(24)).apply { marginStart = m; marginEnd = m }
     }
 }
