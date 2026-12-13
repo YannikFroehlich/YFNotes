@@ -177,7 +177,7 @@ class WetInk(context: Context) {
         }
     }
 
-    /** UI thread: new points as x, y, pressure triples (a copy is made), plus optional tilt and predicted tail. */
+    /** UI thread: new points as x, y, pressure triples starting at [offset] (one copy is made), plus optional tilt and predicted tail. */
     fun add(
         values: FloatArray,
         count: Int,
@@ -185,11 +185,12 @@ class WetInk(context: Context) {
         predicted: FloatArray? = null,
         predictedCount: Int = 0,
         predictedTilts: FloatArray? = null,
+        offset: Int = 0,
     ) {
-        val v = if (count > 0) values.copyOf(count * 3) else null
-        val t = if (count > 0) tiltValues?.copyOf(count) else null
-        val pv = if (predicted != null && predictedCount > 0) predicted.copyOf(predictedCount * 3) else null
-        val pt = if (predictedTilts != null && predictedCount > 0) predictedTilts.copyOf(predictedCount) else null
+        val v = if (count > 0) values.copyOfRange(offset * 3, (offset + count) * 3) else null
+        val t = if (count > 0) tiltValues?.copyOfRange(offset, offset + count) else null
+        val pv = if (predicted != null && predictedCount > 0) predicted else null
+        val pt = if (predictedTilts != null && predictedCount > 0) predictedTilts else null
         view.execute {
             if (v != null && count > 0) {
                 if (pts.size < (n + count) * 3) pts = pts.copyOf(maxOf(pts.size * 2, (n + count) * 3))

@@ -95,13 +95,13 @@ class TextItem(val x: Float, val y: Float, val width: Float, val size: Float, va
         val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@TextItem.color; textSize = size }
         android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width.toInt())).build()
     }
-    override val bounds get() = android.graphics.RectF(x, y, x + width, y + layout.height)
+    override val bounds: android.graphics.RectF by lazy { android.graphics.RectF(x, y, x + width, y + layout.height) }
     override fun moved(dx: Float, dy: Float, f: Float) = TextItem(x + dx, y + dy, width * f, size * f, color, text)
 }
 
 /** A picture (notebook's img/ folder) stretched over left..bottom (its own aspect, kept when resized), optional [rotation] in degrees. */
 class ImageItem(val left: Float, val top: Float, val right: Float, val bottom: Float, val file: String, val rotation: Float = 0f) : Item() {
-    override val bounds get() = android.graphics.RectF(left, top, right, bottom)
+    override val bounds: android.graphics.RectF = android.graphics.RectF(left, top, right, bottom)
     override fun moved(dx: Float, dy: Float, f: Float) =
         ImageItem(left + dx, top + dy, left + dx + (right - left) * f, top + dy + (bottom - top) * f, file, rotation)
     fun rotated(deg: Float) = ImageItem(left, top, right, bottom, file, ((deg % 360f) + 360f) % 360f)

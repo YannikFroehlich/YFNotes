@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.Shader
 import androidx.core.graphics.ColorUtils
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 /**
  * Draws paper and strokes in page coordinates. Shared by the page render nodes, the live stroke (WetInk) and the
@@ -64,25 +65,12 @@ class Ink {
         c.drawRect(0f, 0f, PAGE_W, PAGE_H, paperPaint)
         when (paper) {
             Paper.BLANK -> {}
-            Paper.LINED -> {
-                var y = MARGIN_TOP
-                while (y < PAGE_H - 40f) { c.drawLine(40f, y, PAGE_W - 40f, y, linePaint); y += LINE_SPACING }
-            }
-            Paper.GRID -> {
-                var x = GRID_SPACING
-                while (x < PAGE_W) { c.drawLine(x, 0f, x, PAGE_H, linePaint); x += GRID_SPACING }
-                var y = GRID_SPACING
-                while (y < PAGE_H) { c.drawLine(0f, y, PAGE_W, y, linePaint); y += GRID_SPACING }
-            }
+            Paper.LINED -> c.drawLines(linedPts, linePaint)
+            Paper.GRID -> c.drawLines(gridPts, linePaint)
             Paper.DOTS -> {
                 linePaint.strokeWidth = 2.4f
                 linePaint.strokeCap = Paint.Cap.ROUND
-                var y = GRID_SPACING
-                while (y < PAGE_H) {
-                    var x = GRID_SPACING
-                    while (x < PAGE_W) { c.drawPoint(x, y, linePaint); x += GRID_SPACING }
-                    y += GRID_SPACING
-                }
+                c.drawPoints(dotPts, linePaint)
                 linePaint.strokeWidth = 1.2f
                 linePaint.strokeCap = Paint.Cap.BUTT
             }
@@ -305,9 +293,12 @@ class Ink {
         for (i in from until to) {
             val x = pts[3 * i]; val y = pts[3 * i + 1]
             val r = penWidth(width, pts[3 * i + 2]) * 0.5f
-            if (m > 0 && kotlin.math.hypot(x - sx[m - 1], y - sy[m - 1]) < 1e-3f) {
-                if (r > sr[m - 1]) sr[m - 1] = r
-                continue
+            if (m > 0) {
+                val ddx = x - sx[m - 1]; val ddy = y - sy[m - 1]
+                if (ddx * ddx + ddy * ddy < 1e-6f) {
+                    if (r > sr[m - 1]) sr[m - 1] = r
+                    continue
+                }
             }
             sx[m] = x; sy[m] = y; sr[m] = r
             m++
@@ -321,19 +312,19 @@ class Ink {
             var dx = 0f; var dy = 0f
             if (i > 0) {
                 val ax = sx[i] - sx[i - 1]; val ay = sy[i] - sy[i - 1]
-                val al = kotlin.math.hypot(ax, ay)
+                val al = sqrt(ax * ax + ay * ay)
                 if (al > 1e-4f) { dx += ax / al; dy += ay / al }
             }
             if (i + 1 < m) {
                 val bx = sx[i + 1] - sx[i]; val by = sy[i + 1] - sy[i]
-                val bl = kotlin.math.hypot(bx, by)
+                val bl = sqrt(bx * bx + by * by)
                 if (bl > 1e-4f) { dx += bx / bl; dy += by / bl }
             }
-            var len = kotlin.math.hypot(dx, dy)
+            var len = sqrt(dx * dx + dy * dy)
             if (len < 1e-4f) {
                 // 180-degree hairpin: fall back to incoming segment direction
                 dx = sx[i] - sx[maxOf(i - 1, 0)]; dy = sy[i] - sy[maxOf(i - 1, 0)]
-                len = kotlin.math.hypot(dx, dy).coerceAtLeast(1e-4f)
+                len = sqrt(dx * dx + dy * dy).coerceAtLeast(1e-4f)
             }
             val nx = -dy / len; val ny = dx / len
             val r = sr[i]
@@ -351,7 +342,7 @@ class Ink {
         }
         // Round end cap
         val ex = sx[m - 1] - sx[m - 2]; val ey = sy[m - 1] - sy[m - 2]
-        val el = kotlin.math.hypot(ex, ey).coerceAtLeast(1e-4f)
+        val el = sqrt(ex * ex + ey * ey).coerceAtLeast(1e-4f)
         val er = sr[m - 1]
         val etx = (ex / el) * er * 1.33f; val ety = (ey / el) * er * 1.33f
         path.cubicTo(lx[m - 1] + etx, ly[m - 1] + ety, rx[m - 1] + etx, ry[m - 1] + ety, rx[m - 1], ry[m - 1])
@@ -363,7 +354,7 @@ class Ink {
         }
         // Round start cap
         val bx = sx[0] - sx[1]; val by = sy[0] - sy[1]
-        val bl = kotlin.math.hypot(bx, by).coerceAtLeast(1e-4f)
+        val bl = sqrt(bx * bx + by * by).coerceAtLeast(1e-4f)
         val br = sr[0]
         val btx = (bx / bl) * br * 1.33f; val bty = (by / bl) * br * 1.33f
         path.cubicTo(rx[0] + btx, ry[0] + bty, lx[0] + btx, ly[0] + bty, lx[0], ly[0])
@@ -381,6 +372,32 @@ class Ink {
     private const val GRID_SPACING = 20f // 5 mm
     private const val MARGIN_TOP = 96f
     const val HIGHLIGHTER_ALPHA = 0x60
+
+    // Precomputed geometry for A4 paper patterns: one batched Canvas draw call instead of hundreds/thousands of JNI calls.
+    private val linedPts: FloatArray by lazy {
+        val list = ArrayList<Float>()
+        var y = MARGIN_TOP
+        while (y < PAGE_H - 40f) { list.add(40f); list.add(y); list.add(PAGE_W - 40f); list.add(y); y += LINE_SPACING }
+        list.toFloatArray()
+    }
+    private val gridPts: FloatArray by lazy {
+        val list = ArrayList<Float>()
+        var x = GRID_SPACING
+        while (x < PAGE_W) { list.add(x); list.add(0f); list.add(x); list.add(PAGE_H); x += GRID_SPACING }
+        var y = GRID_SPACING
+        while (y < PAGE_H) { list.add(0f); list.add(y); list.add(PAGE_W); list.add(y); y += GRID_SPACING }
+        list.toFloatArray()
+    }
+    private val dotPts: FloatArray by lazy {
+        val list = ArrayList<Float>(5000)
+        var y = GRID_SPACING
+        while (y < PAGE_H) {
+            var x = GRID_SPACING
+            while (x < PAGE_W) { list.add(x); list.add(y); x += GRID_SPACING }
+            y += GRID_SPACING
+        }
+        list.toFloatArray()
+    }
 
     /** Tileable paper-grain alpha texture for the pencil tool (deterministic LCG, shared across Ink instances). */
     private val grainShader: BitmapShader by lazy {

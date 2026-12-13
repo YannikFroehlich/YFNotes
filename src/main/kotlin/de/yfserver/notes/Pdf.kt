@@ -67,14 +67,40 @@ object Pdf {
         }
     }
 
+    private val pageRect = RectF(0f, 0f, PAGE_W, PAGE_H)
+
     /** Draws a rendered background over the whole page (page coordinates). */
-    fun draw(c: Canvas, bmp: Bitmap) = c.drawBitmap(bmp, null, RectF(0f, 0f, PAGE_W, PAGE_H), paint)
+    fun draw(c: Canvas, bmp: Bitmap) = c.drawBitmap(bmp, null, pageRect, paint)
+
+    // Keep one PdfRenderer open per worker thread (pdfPool / thumbPool are single-threaded) so scrolling through
+    // multi-page PDFs does not re-open and re-parse the PDF xref table on every page.
+    private class CachedRenderer(val path: String, val mtime: Long, val fd: ParcelFileDescriptor, val renderer: PdfRenderer) {
+        fun closeQuietly() {
+            runCatching { renderer.close() }
+            runCatching { fd.close() }
+        }
+    }
+    private val threadRenderer = ThreadLocal<CachedRenderer?>()
 
     private fun <T> open(file: File, use: (PdfRenderer) -> T): T = try {
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use(use) }
+        val path = file.absolutePath
+        val mtime = file.lastModified()
+        var cached = threadRenderer.get()
+        if (cached == null || cached.path != path || cached.mtime != mtime) {
+            cached?.closeQuietly()
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = try { PdfRenderer(fd) } catch (e: Throwable) { runCatching { fd.close() }; throw e }
+            cached = CachedRenderer(path, mtime, fd, renderer)
+            threadRenderer.set(cached)
+        }
+        use(cached.renderer)
     } catch (e: IOException) {
+        threadRenderer.get()?.closeQuietly()
+        threadRenderer.remove()
         throw e
     } catch (e: Exception) { // SecurityException for password-protected files, IllegalStateException, ...
+        threadRenderer.get()?.closeQuietly()
+        threadRenderer.remove()
         throw IOException("PDF nicht lesbar: ${e.message}", e)
     }
 }

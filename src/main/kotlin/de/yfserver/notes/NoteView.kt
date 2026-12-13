@@ -130,17 +130,37 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var pdfFile: (String) -> File = { File(it) }
     /** Where a picture lives (the notebook's img/ folder). */
     var imgFile: (String) -> File = { File(it) }
-    // ponytail: pictures decode on the UI thread when a page records (≤2048 px, a few ms each); async like PDFs if it stutters.
     private val imageCache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    private val imgPool = Executors.newSingleThreadExecutor()
+    private val imgPending = HashSet<String>()
 
+    private fun cachedImage(name: String): Bitmap? {
+        imageCache.get(name)?.let { return it }
+        if (imgPending.add(name)) {
+            val path = imgFile(name).path
+            imgPool.execute {
+                val bmp = try { android.graphics.BitmapFactory.decodeFile(path) } catch (_: Throwable) { null }
+                post {
+                    imgPending.remove(name)
+                    if (bmp != null) {
+                        imageCache.put(name, bmp)
+                        nodes.clear()
+                        tiles.clear()
+                        invalidate()
+                    }
+                }
+            }
+        }
+        return null
+    }
 
     private var scale = 1f
     private var scrollX0 = 0f // screen x of page x = 0
     private var scrollY0 = 0f // screen y of the top of page 0
     private val ink = Ink().also { ink ->
-        ink.images = { name -> imageCache.get(name) ?: android.graphics.BitmapFactory.decodeFile(imgFile(name).path)?.also { imageCache.put(name, it) } }
+        ink.images = ::cachedImage
     }
     private val nodes = HashMap<Long, Pair<RenderNode, Int>>()
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22000000 }
@@ -655,10 +675,17 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     }
     private var lastMoved: Item? = null
 
-    private fun drawItemFrames(c: Canvas, page: Page) {
-        if (!textTool || page.items.isEmpty()) return
+    private var dashScale = Float.NaN
+    private fun syncDash() {
+        if (dashScale == scale) return
+        dashScale = scale
         dash.strokeWidth = 2f / scale
         dash.pathEffect = DashPathEffect(floatArrayOf(10f / scale, 8f / scale), 0f)
+    }
+
+    private fun drawItemFrames(c: Canvas, page: Page) {
+        if (!textTool || page.items.isEmpty()) return
+        syncDash()
         val lift = ROTATE_DP * resources.displayMetrics.density / scale
         for (i in page.items) {
             val b = i.bounds
@@ -770,14 +797,14 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val pc = nb.paperColorOf(page)
         canvas.drawColor(pc.bg)
         val l = -scrollX0 / scale; val t = -scrollY0 / scale
-        val seen = HashSet<Long>()
+        seenPages.clear()
         canvas.save()
         canvas.translate(scrollX0, scrollY0)
         canvas.scale(scale, scale)
         for (ty in floor(t / TILE).toInt()..floor((t + height / scale) / TILE).toInt())
             for (tx in floor(l / TILE).toInt()..floor((l + width / scale) / TILE).toInt()) {
                 val key = (tx.toLong() shl 32) or (ty.toLong() and 0xFFFFFFFFL)
-                seen += key
+                seenPages += key
                 canvas.save()
                 canvas.translate(tx * TILE, ty * TILE)
                 if (canvas.isHardwareAccelerated) {
@@ -791,7 +818,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         drawItemFrames(canvas, page)
         canvas.restore()
         drawEraserCursor(canvas)
-        if (tiles.size > 64) tiles.keys.retainAll(seen)
+        if (tiles.size > 64) tiles.keys.retainAll(seenPages)
+        seenPages.clear()
     }
 
     private fun tileStrokes(tx: Int, ty: Int, page: Page): List<Stroke> {
@@ -843,9 +871,11 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     val hasSelection get() = sel.isNotEmpty() || selItems.isNotEmpty()
     val selectionPage get() = selPage
 
+    private val selFramePath = Path()
+    private val selHandles = FloatArray(6)
+
     private fun drawSelection(c: Canvas) {
-        dash.strokeWidth = 2f / scale
-        dash.pathEffect = DashPathEffect(floatArrayOf(10f / scale, 8f / scale), 0f)
+        syncDash()
         if (mode == Mode.LASSO) c.drawPath(lassoPath, dash)
         if (!hasSelection) return
         val dragging = mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE
@@ -853,12 +883,17 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         // Frame and handles follow the drag matrix, so the frame turns along while rotating.
         val b = selBounds
         val lift = ROTATE_DP * resources.displayMetrics.density / scale
-        val h = floatArrayOf(b.right, b.bottom, b.centerX(), b.top, b.centerX(), b.top - lift)
-        val frame = Path().apply { addRect(b, Path.Direction.CW); moveTo(h[2], h[3]); lineTo(h[4], h[5]) }
-        if (dragging) { frame.transform(selDrag); selDrag.mapPoints(h) }
-        c.drawPath(frame, dash)
-        c.drawCircle(h[0], h[1], 9f / scale, handlePaint)
-        c.drawCircle(h[4], h[5], 9f / scale, handlePaint)
+        selHandles[0] = b.right; selHandles[1] = b.bottom
+        selHandles[2] = b.centerX(); selHandles[3] = b.top
+        selHandles[4] = b.centerX(); selHandles[5] = b.top - lift
+        selFramePath.rewind()
+        selFramePath.addRect(b, Path.Direction.CW)
+        selFramePath.moveTo(selHandles[2], selHandles[3])
+        selFramePath.lineTo(selHandles[4], selHandles[5])
+        if (dragging) { selFramePath.transform(selDrag); selDrag.mapPoints(selHandles) }
+        c.drawPath(selFramePath, dash)
+        c.drawCircle(selHandles[0], selHandles[1], 9f / scale, handlePaint)
+        c.drawCircle(selHandles[4], selHandles[5], 9f / scale, handlePaint)
     }
 
     fun clearSelection() {
@@ -1151,9 +1186,6 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val type = e.getToolType(e.actionIndex)
         val pen = type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER || samsungPenBtn
         if (pen) stylusSeen = true
-        if (action == MotionEvent.ACTION_DOWN) {
-            android.util.Log.d("YFNotesPen", "rawAction=$rawAction tool=$type btn=${e.buttonState} hover=${hoverButtonTime > 0L}")
-        }
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 scroller.forceFinished(true)
@@ -1417,12 +1449,13 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         addPoint(e.x, e.y, if (pen) e.pressure else FINGER_PRESSURE, t)
         val (predPts, predCount, predTilts) = if (predict && motionPrediction) predictedPoints(pencil) else Triple(null, 0, null)
         if (n > start || predCount > 0) wet.add(
-            if (n > start) pts.copyOfRange(start * 3, n * 3) else FloatArray(0),
+            pts,
             n - start,
-            if (n > start && tool == Tool.PENCIL) strokeTilts.copyOfRange(start, n) else null,
+            if (tool == Tool.PENCIL) strokeTilts else null,
             predPts,
             predCount,
             predTilts,
+            offset = start,
         )
     }
 
