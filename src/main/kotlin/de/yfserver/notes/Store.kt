@@ -313,14 +313,14 @@ class Store(context: Context) {
         }
     }
 
-    /** Whole notebook as a PDF (A4, strokes as vector paths) in the cache, for sharing. */
-    fun exportPdf(nb: Notebook, done: (File?) -> Unit) {
+    /** Whole notebook as a PDF (A4, strokes as vector paths) in the cache, for sharing. [dark]: on dark paper. */
+    fun exportPdf(nb: Notebook, dark: Boolean, done: (File?) -> Unit) {
         val pages = nb.pages.map { Triple(it.strokes.toList(), it.pdf, it.pdfPage) }
         val items = nb.pages.map { it.items.toList() }
         val paper = nb.paper
         val papers = nb.pages.map { nb.paperOf(it) }
-        val paperColor = nb.paperColor
-        val paperColors = nb.pages.map { nb.paperColorOf(it) }
+        val paperColor = nb.paperColor.shown(dark)
+        val paperColors = nb.pages.map { nb.paperColorOf(it).shown(dark) }
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }
@@ -362,14 +362,14 @@ class Store(context: Context) {
     }
 
     /** One page (or the endless canvas) rendered as a sharp PNG in the cache, for sharing. */
-    fun exportPng(nb: Notebook, pageIndex: Int, done: (File?) -> Unit) {
+    fun exportPng(nb: Notebook, pageIndex: Int, dark: Boolean, done: (File?) -> Unit) {
         val page = nb.pages.getOrNull(pageIndex) ?: return done(null)
         val strokes = page.strokes.toList()
         val items = page.items.toList()
         val pdf = page.pdf
         val pdfPage = page.pdfPage
         val paper = nb.paperOf(page)
-        val paperColor = nb.paperColorOf(page)
+        val paperColor = nb.paperColorOf(page).shown(dark)
         val canvas = nb.canvas
         val id = nb.id
         val name = nb.name.replace(Regex("[^\\p{L}\\p{N} _.-]"), "_").take(60).ifBlank { "Notizen" }

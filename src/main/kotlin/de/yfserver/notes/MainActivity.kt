@@ -168,15 +168,17 @@ class MainActivity : Activity() {
         if (nb != null) showEditor(nb, keepView = true) else showLibrary()
     }
 
+    private fun night() =
+        resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+
     /** Window and bar colors follow dark mode; the theme only sets them when the window is made (uiMode is handled here). */
     private fun systemBars() {
         val bg = getColor(R.color.bg)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(bg))
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
         val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.decorView.windowInsetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
+        window.decorView.windowInsetsController?.setSystemBarsAppearance(if (night()) 0 else light, light)
     }
 
     @Deprecated("Deprecated in Java")
@@ -670,7 +672,7 @@ class MainActivity : Activity() {
         val w = if (keepView) wet!! else WetInk(this)
         val view = if (keepView) noteView!! else NoteView(this, w).also { it.pdfFile = { name -> store.pdfFile(nb.id, name) }; it.imgFile = { name -> store.imgFile(nb.id, name) }; it.notebook = nb }
         wet = w; noteView = view
-        view.applySettings(settings, resetEraserMode = !keepView)
+        view.applySettings(settings, settings.darkPaper && night(), resetEraserMode = !keepView)
         updateKeepScreenOn()
         for (v in listOf(view, w.view)) (v.parent as? ViewGroup)?.removeView(v)
         view.onEdit = { ui.removeCallbacks(autosave); ui.postDelayed(autosave, AUTOSAVE_DELAY_MS) }
@@ -1895,7 +1897,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyLiveSettings(resetEraserMode: Boolean = false) {
-        noteView?.applySettings(settings, resetEraserMode = resetEraserMode)
+        noteView?.applySettings(settings, settings.darkPaper && night(), resetEraserMode = resetEraserMode)
         updateKeepScreenOn()
         if (open != null) refreshTools()
     }
@@ -2149,6 +2151,20 @@ class MainActivity : Activity() {
             { settings.defaultPaper = it },
         )
         toggle(
+            R.drawable.ic_file,
+            "Dunkles Papier im Dunkelmodus",
+            "Zeigt Seiten dunkel und dunkle Tinte hell, solange das Gerät im Dunkelmodus ist. Importierte PDF-Seiten bleiben hell.",
+            { settings.darkPaper },
+            { settings.darkPaper = it },
+        )
+        toggle(
+            R.drawable.ic_upload,
+            "Dunkel exportieren",
+            "PDF und PNG auf dunklem Papier teilen. Aus: in der Papierfarbe des Notizbuchs.",
+            { settings.darkExport },
+            { settings.darkExport = it },
+        )
+        toggle(
             R.drawable.ic_settings,
             "Bildschirm im Editor wach halten",
             "Verhindert automatisches Abdunkeln beim Lesen oder Mitschreiben.",
@@ -2326,7 +2342,7 @@ class MainActivity : Activity() {
 
     private fun sharePdf(nb: Notebook) {
         toast("PDF wird erstellt …")
-        store.exportPdf(nb) { file -> ui.post {
+        store.exportPdf(nb, settings.darkExport) { file -> ui.post {
             if (file == null) { toast("PDF-Export fehlgeschlagen"); return@post }
             val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
@@ -2336,7 +2352,7 @@ class MainActivity : Activity() {
 
     private fun sharePng(nb: Notebook, pageIndex: Int) {
         toast("PNG wird erstellt …")
-        store.exportPng(nb, pageIndex) { file -> ui.post {
+        store.exportPng(nb, pageIndex, settings.darkExport) { file -> ui.post {
             if (file == null) { toast("PNG-Export fehlgeschlagen"); return@post }
             val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png")

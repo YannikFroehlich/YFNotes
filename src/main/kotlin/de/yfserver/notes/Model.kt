@@ -91,9 +91,12 @@ sealed class Item {
 
 /** Text from the keyboard, top left at (x, y), wrapped at [width], [size] = text size in page units. */
 class TextItem(val x: Float, val y: Float, val width: Float, val size: Float, val color: Int, val text: String) : Item() {
-    val layout: android.text.StaticLayout by lazy {
-        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@TextItem.color; textSize = size }
-        android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width.toInt())).build()
+    val layout: android.text.StaticLayout by lazy { layoutIn(color) }
+    /** The same text for dark paper. Its own layout, because the store's thread may draw [layout] at the same time. */
+    val darkLayout: android.text.StaticLayout by lazy { layoutIn(Ink.onDark(color)) }
+    private fun layoutIn(c: Int): android.text.StaticLayout {
+        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = c; textSize = size }
+        return android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, maxOf(1, width.toInt())).build()
     }
     override val bounds: android.graphics.RectF by lazy { android.graphics.RectF(x, y, x + width, y + layout.height) }
     override fun moved(dx: Float, dy: Float, f: Float) = TextItem(x + dx, y + dy, width * f, size * f, color, text)
@@ -112,7 +115,10 @@ enum class PaperColor(val label: String, val bg: Int, val line: Int, val frame: 
     WHITE("Reinweiß", 0xFFFFFFFF.toInt(), 0x33607D8B, 0x77607D8B, false),
     CREAM("Warmweiß", 0xFFFDFDFB.toInt(), 0x33607D8B, 0x77607D8B, false),
     VINTAGE("Altpapier", 0xFFF4E7C8.toInt(), 0x448A6F4E, 0x888A6F4E.toInt(), false),
-    DARK("Dunkel", 0xFF1F2024.toInt(), 0x389AA4B2, 0x779AA4B2, true),
+    DARK("Dunkel", 0xFF1F2024.toInt(), 0x389AA4B2, 0x779AA4B2, true);
+
+    /** The tint to draw with: [DARK] in place of every light one when [dark]. The stored color stays as it is. */
+    fun shown(dark: Boolean) = if (dark) DARK else this
 }
 
 /** A page: its items and strokes in drawing order. The lists are only changed on the UI thread. */

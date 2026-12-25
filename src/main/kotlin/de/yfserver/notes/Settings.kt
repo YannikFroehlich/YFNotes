@@ -113,6 +113,16 @@ class Settings(private val prefs: SharedPreferences) {
             .getOrDefault(Paper.LINED)
         set(v) { prefs.edit().putString("default_paper", v.name).apply() }
 
+    /** Show the pages on dark paper while the system is in dark mode (display only, the notebook stays as it is). */
+    var darkPaper: Boolean
+        get() = prefs.getBoolean("dark_paper", false)
+        set(v) { prefs.edit().putBoolean("dark_paper", v).apply() }
+
+    /** Share PDF and PNG on dark paper too (otherwise in the notebook's own paper color). */
+    var darkExport: Boolean
+        get() = prefs.getBoolean("dark_export", false)
+        set(v) { prefs.edit().putBoolean("dark_export", v).apply() }
+
     /** Keep screen awake while a notebook is open in the editor. */
     var keepScreenOn: Boolean
         get() = prefs.getBoolean("keep_screen_on", false)
@@ -137,6 +147,8 @@ class Settings(private val prefs: SharedPreferences) {
             .remove("ruler_snap")
             .remove("default_canvas")
             .remove("default_paper")
+            .remove("dark_paper")
+            .remove("dark_export")
             .remove("keep_screen_on")
             .apply()
     }
