@@ -102,7 +102,13 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
     var rulerSnap = true
     var smoothLevel = SmoothLevel.MEDIUM
 
-    fun applySettings(s: Settings, resetEraserMode: Boolean = false) {
+    /** Pages are shown on dark paper whatever their own color (setting, only while the system is dark). */
+    private var darkMode = false
+    private fun colorOf(nb: Notebook, page: Page) = nb.paperColorOf(page).shown(darkMode)
+    /** Whether ink on [page] is drawn for dark paper. PDF backgrounds keep their own light paper. */
+    private fun isDark(nb: Notebook, page: Page) = page.pdf == null && colorOf(nb, page).dark
+
+    fun applySettings(s: Settings, darkMode: Boolean, resetEraserMode: Boolean = false) {
         fingerScrolls = s.fingerScrolls
         motionPrediction = s.motionPrediction
         pressureSmoothing = s.pressureSmoothing
@@ -114,7 +120,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         showEraserCursor = s.showEraserCursor
         rulerSnap = s.rulerSnap
         smoothLevel = s.smoothLevel
-        val renderChanged = ink.antiAliasing != s.antiAliasing || ink.strokeSmoothing != s.smoothLevel.curves
+        val renderChanged = ink.antiAliasing != s.antiAliasing || ink.strokeSmoothing != s.smoothLevel.curves || this.darkMode != darkMode
+        this.darkMode = darkMode
         ink.antiAliasing = s.antiAliasing
         ink.strokeSmoothing = s.smoothLevel.curves
         wet.setRendering(s.antiAliasing, s.smoothLevel.curves)
@@ -309,7 +316,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         val nb = notebook ?: return
         val page = nb.pages.getOrNull(i) ?: return
         if (page.pdf == null) {
-            val pc = nb.paperColorOf(page)
+            val pc = colorOf(nb, page)
             if (c.isHardwareAccelerated) {
                 val n = node(page, nb.paperOf(page), pc)
                 if (n.hasDisplayList()) c.drawRenderNode(n) else drawPage(c, page, nb.paperOf(page), pc)
@@ -429,7 +436,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
             canvas.translate(scrollX0, top)
             canvas.scale(scale, scale)
             canvas.drawRect(-1f / scale, 2f / scale, PAGE_W + 1f / scale, PAGE_H + 3f / scale, shadow)
-            val pc = nb.paperColorOf(page)
+            val pc = colorOf(nb, page)
             if (canvas.isHardwareAccelerated) {
                 if (page.pdf != null) drawPdf(canvas, page)
                 val n = node(page, nb.paperOf(page), pc)
@@ -794,7 +801,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
 
     private fun drawCanvas(canvas: Canvas, nb: Notebook) {
         val page = nb.pages[0]
-        val pc = nb.paperColorOf(page)
+        val pc = colorOf(nb, page)
         canvas.drawColor(pc.bg)
         val l = -scrollX0 / scale; val t = -scrollY0 / scale
         seenPages.clear()
@@ -879,7 +886,7 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         if (mode == Mode.LASSO) c.drawPath(lassoPath, dash)
         if (!hasSelection) return
         val dragging = mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE
-        if (dragging) { c.save(); c.concat(selDrag); ink.drawContent(c, sel, selItems); c.restore() }
+        if (dragging) { c.save(); c.concat(selDrag); ink.drawContent(c, sel, selItems, darkPaper = notebook?.let { nb -> nb.pages.getOrNull(selPage)?.let { isDark(nb, it) } } == true); c.restore() }
         // Frame and handles follow the drag matrix, so the frame turns along while rotating.
         val b = selBounds
         val lift = ROTATE_DP * resources.displayMetrics.density / scale
@@ -1376,9 +1383,8 @@ class NoteView(context: Context, private val wet: WetInk) : View(context) {
         hasTilt = lastTilt > 0.01f
         val w = if (tool == Tool.HIGHLIGHTER) Ink.HIGHLIGHTER_WIDTH else size
         val nb = notebook
-        val darkPaper = nb != null && pageIndex in nb.pages.indices && nb.pages[pageIndex].pdf == null && nb.paperColorOf(nb.pages[pageIndex]).dark
-        val liveColor = if (darkPaper && color == Ink.COLORS[0]) Ink.DARK_INK else color
-        wet.begin(tool, liveColor, w, pageMatrix(pageIndex), bounded = !endless)
+        val dark = nb != null && pageIndex in nb.pages.indices && isDark(nb, nb.pages[pageIndex])
+        wet.begin(tool, if (dark) Ink.onDark(color) else color, w, pageMatrix(pageIndex), bounded = !endless, darkPaper = dark)
         addPoint(e.x, e.y, lastP, lastTilt)
         wet.add(pts, 1, if (tool == Tool.PENCIL) strokeTilts else null)
     }

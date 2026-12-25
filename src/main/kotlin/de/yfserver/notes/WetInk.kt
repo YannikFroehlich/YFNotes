@@ -27,6 +27,7 @@ class WetInk(context: Context) {
     private var tool = Tool.PEN
     private var color = Color.BLACK
     private var width = 1f
+    private var darkPaper = false
     private var pts = FloatArray(0)
     private var tilts: FloatArray? = null
     private var n = 0      // real points received
@@ -106,7 +107,7 @@ class WetInk(context: Context) {
             canvas.save()
             canvas.concat(toScreen)
             canvas.clipRect(clip)
-            ink.drawRange(canvas, tool, color, width, pts, 0, total, tilts)
+            ink.drawRange(canvas, tool, color, width, pts, 0, total, tilts, darkPaper)
             canvas.restore()
             updatePredBounds(pad)
             drawn = n
@@ -117,7 +118,7 @@ class WetInk(context: Context) {
             canvas.save()
             canvas.concat(toScreen)
             canvas.clipRect(clip)
-            ink.drawRange(canvas, tool, color, width, pts, drawn, n, tilts)
+            ink.drawRange(canvas, tool, color, width, pts, drawn, n, tilts, darkPaper)
             canvas.restore()
             drawn = n
             return
@@ -144,7 +145,7 @@ class WetInk(context: Context) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         canvas.concat(toScreen)
         canvas.clipRect(clip)
-        ink.drawRange(canvas, tool, color, width, pts, 0, total, tilts)
+        ink.drawRange(canvas, tool, color, width, pts, 0, total, tilts, darkPaper)
         canvas.restore()
         updatePredBounds(pad)
         drawn = n
@@ -159,7 +160,7 @@ class WetInk(context: Context) {
     }
 
     /** UI thread. [pageToScreen] maps the stroke's page to the view; [bounded]: clip to the A4 page (not on a canvas). */
-    fun begin(tool: Tool, color: Int, width: Float, pageToScreen: Matrix, bounded: Boolean = true) {
+    fun begin(tool: Tool, color: Int, width: Float, pageToScreen: Matrix, bounded: Boolean = true, darkPaper: Boolean = false) {
         val m = Matrix(pageToScreen)
         if (stale) {
             stale = false
@@ -168,7 +169,7 @@ class WetInk(context: Context) {
         view.translationX = 0f
         view.translationY = 0f
         view.execute {
-            this.tool = tool; this.color = color; this.width = width
+            this.tool = tool; this.color = color; this.width = width; this.darkPaper = darkPaper
             pts = FloatArray(3 * 256); tilts = if (tool == Tool.PENCIL) FloatArray(256) else null; n = 0; drawn = 0
             predN = 0; predPage.setEmpty(); dirty = false
             toScreen.set(m)

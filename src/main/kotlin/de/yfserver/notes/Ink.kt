@@ -156,10 +156,10 @@ class Ink {
     var images: (String) -> android.graphics.Bitmap? = { null }
     private val imagePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
-    /** Items, then the strokes over them. On dark paper, pure black strokes auto-invert to off-white for readability. */
+    /** Items, then the strokes over them. On dark paper, dark colors are shown lighter ([onDark]). */
     fun drawContent(c: Canvas, strokes: List<Stroke>, items: List<Item>, darkPaper: Boolean = false) {
         for (i in items) when (i) {
-            is TextItem -> { c.save(); c.translate(i.x, i.y); i.layout.draw(c); c.restore() }
+            is TextItem -> { c.save(); c.translate(i.x, i.y); (if (darkPaper) i.darkLayout else i.layout).draw(c); c.restore() }
             is ImageItem -> images(i.file)?.let { bmp ->
                 val b = i.bounds
                 if (i.rotation != 0f) {
@@ -180,8 +180,8 @@ class Ink {
     }
 
     fun draw(c: Canvas, s: Stroke, darkPaper: Boolean = false): Unit {
-        val col = if (darkPaper && s.color == COLORS[0]) DARK_INK else s.color
-        drawRange(c, s.tool, col, s.width, s.pts, 0, s.count, s.tilts)
+        val col = if (darkPaper) onDark(s.color) else s.color
+        drawRange(c, s.tool, col, s.width, s.pts, 0, s.count, s.tilts, darkPaper)
     }
 
     /**
@@ -189,7 +189,7 @@ class Ink {
      * segment ending at point i is drawn for every i in range, so drawing [a, b) and then [b, c) gives the same
      * pixels as [a, c): that is how WetInk adds to the front buffer without redrawing.
      */
-    fun drawRange(c: Canvas, tool: Tool, color: Int, width: Float, pts: FloatArray, from: Int, to: Int, tilts: FloatArray? = null) {
+    fun drawRange(c: Canvas, tool: Tool, color: Int, width: Float, pts: FloatArray, from: Int, to: Int, tilts: FloatArray? = null, darkPaper: Boolean = false) {
         if (to <= from) return
         if (tool == Tool.HIGHLIGHTER) {
             hl.color = color
@@ -226,7 +226,7 @@ class Ink {
             val tilt = if (tilts != null && i < tilts.size) tilts[i].coerceIn(0f, 1f) else 0f
             val w = pencilWidth(width, tilt)
             // Pencil: pressure sets graphite darkness, tilt widens the stroke and softens shading with paper grain.
-            paint.color = pencilColor(color, pts[3 * i + 2], tilt)
+            paint.color = pencilColor(color, pts[3 * i + 2], tilt, if (darkPaper) PaperColor.DARK.bg else PAPER)
             if (i == 0) {
                 dotPaint.color = paint.color
                 c.drawCircle(pts[0], pts[1], w / 2, dotPaint)
@@ -364,7 +364,22 @@ class Ink {
 
     companion object {
     const val PAPER = 0xFFFDFDFB.toInt()
-    const val DARK_INK = 0xFFECECEE.toInt()
+    private const val DARK_INK = 0xFFECECEE.toInt()
+    private const val DARK_CONTRAST = 4.0
+
+    /** How an ink color is shown on dark paper: greys inverted, dark colors lightened (same hue) until readable. */
+    fun onDark(color: Int): Int {
+        if (color == COLORS[0]) return DARK_INK
+        if (ColorUtils.calculateContrast(color, PaperColor.DARK.bg) >= DARK_CONTRAST) return color
+        val hsl = FloatArray(3).also { ColorUtils.colorToHSL(color, it) }
+        if (hsl[1] < 0.15f) hsl[2] = 1f - hsl[2]
+        var out = ColorUtils.HSLToColor(hsl)
+        while (hsl[2] < 1f && ColorUtils.calculateContrast(out, PaperColor.DARK.bg) < DARK_CONTRAST) {
+            hsl[2] = minOf(1f, hsl[2] + 0.04f)
+            out = ColorUtils.HSLToColor(hsl)
+        }
+        return out
+    }
     private const val LINE = 0x33607D8B
     private const val FRAME = 0x77607D8B
     private val WEEK_DAYS = arrayOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag", "Notizen")
@@ -424,9 +439,9 @@ class Ink {
     /** Pencil width: upright is 0.75x base, tilting widens up to ~3x for shading. */
     fun pencilWidth(base: Float, tilt: Float = 0f) = base * (PENCIL_WIDTH + 2.25f * tilt.coerceIn(0f, 1f))
     /** Pencil color at pressure p and tilt: tilted shading is slightly lighter like the side of a graphite lead. */
-    fun pencilColor(color: Int, p: Float, tilt: Float = 0f): Int {
+    fun pencilColor(color: Int, p: Float, tilt: Float = 0f, paper: Int = PAPER): Int {
         val factor = (0.3f + 0.7f * p.coerceIn(0f, 1f)) * (1f - 0.35f * tilt.coerceIn(0f, 1f))
-        return ColorUtils.blendARGB(PAPER, color, factor.coerceIn(0.18f, 1f))
+        return ColorUtils.blendARGB(paper, color, factor.coerceIn(0.18f, 1f))
     }
 
     /** Default colors: black, blue, red, green, yellow, orange. */
